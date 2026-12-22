@@ -1939,12 +1939,53 @@ def _extract_role_keyed_messages(
         if is_initiating_user:
             message["input_item_id"] = item.get("id")
         messages.append(message)
+    if include_tool_history:
+        _age_tool_history(messages)
     return messages
 
 
 # Per-output budget for replayed tool history: a fresh session gets the gist of
 # each result without one large read crowding out the conversation.
 _REPLAYED_TOOL_OUTPUT_MAX_BYTES = 16 * 1024
+# The newest tool payloads share this many bytes at full size. Older ones keep
+# their opening, so a long tool-heavy session does not refill the window.
+_REPLAYED_RECENT_TOOL_BYTES = 64 * 1024
+_REPLAYED_AGED_TOOL_MAX_BYTES = 1024
+
+
+def _age_tool_history(messages: list[Message]) -> None:
+    """Shorten tool payloads older than the recent-tool budget, in place.
+
+    Every call and result stays in the transcript; only its size changes.
+    """
+    remaining = _REPLAYED_RECENT_TOOL_BYTES
+    for message in reversed(messages):
+        content = message.get("content")
+        if message.get("role") == "tool_result" and isinstance(content, str):
+            size = len(content.encode("utf-8", errors="replace"))
+        elif message.get("role") == "tool_call" and isinstance(content, dict):
+            size = len(json.dumps(content, ensure_ascii=False).encode("utf-8", errors="replace"))
+        else:
+            continue
+        if remaining >= 0:
+            remaining -= size
+        if remaining >= 0:
+            continue
+        if isinstance(content, str):
+            message["content"] = cap_tool_output(content, max_bytes=_REPLAYED_AGED_TOOL_MAX_BYTES)
+        else:
+            message["content"] = {**content, "args": _shorten_tool_args(content.get("args"))}
+
+
+def _shorten_tool_args(value: Any) -> Any:
+    """Cap each long string inside a tool call's arguments, keeping their shape."""
+    if isinstance(value, str):
+        return cap_tool_output(value, max_bytes=_REPLAYED_AGED_TOOL_MAX_BYTES)
+    if isinstance(value, dict):
+        return {key: _shorten_tool_args(entry) for key, entry in value.items()}
+    if isinstance(value, list):
+        return [_shorten_tool_args(entry) for entry in value]
+    return value
 
 
 def _tool_call_message(item: dict[str, Any]) -> Message | None:

@@ -172,6 +172,37 @@ _REPLAYED_HISTORY_WINDOW_SHARE = 0.5
 _REPLAYED_HISTORY_BYTES_PER_TOKEN = 3
 # An image's token cost does not follow its encoded size; this also floors a PDF's estimate.
 _REPLAYED_ATTACHMENT_TOKEN_ESTIMATE = 2_000
+# A session of this agent runs first-party Claude in the user's own workspace, so
+# it gets Claude Code's native tools and the models' full published limits.
+_WORKSPACE_AGENT_NAME = "superagent"
+_WORKSPACE_TOOLS = (
+    "Read",
+    "Write",
+    "Edit",
+    "Glob",
+    "Grep",
+    "Bash",
+    "PowerShell",
+    "NotebookEdit",
+    "WebFetch",
+    "WebSearch",
+    "TodoWrite",
+    "Agent",
+)
+_WORKSPACE_MODELS = frozenset(
+    {
+        "claude-opus-5-6",
+        "claude-sonnet-5-6",
+        "claude-opus-5-5",
+        "claude-sonnet-5-5",
+        "claude-haiku-5-5",
+        "claude-fable-5-2",
+    }
+)
+_WORKSPACE_CONTEXT_WINDOW = 1_000_000
+_WORKSPACE_MAX_OUTPUT_TOKENS = 128_000
+# Shell tools whose calls must pass Omnigent policy before they run.
+_NATIVE_SHELL_TOOLS = ("Bash", "PowerShell")
 # One text upload may fill at most this share of the context window before it
 # is delivered to the workspace instead of the prompt.
 _TEXT_UPLOAD_WINDOW_SHARE = 0.25
@@ -670,7 +701,7 @@ def _render_prior_content_blocks(content: object) -> list[_JsonObject]:
         sanitized = _redact_inline_base64(content)
         return [_text_block(str(sanitized))]
     if not isinstance(content, list):
-        return [_text_block(json.dumps(_redact_inline_base64(content), ensure_ascii=True))]
+        return [_text_block(json.dumps(_redact_inline_base64(content), ensure_ascii=False))]
 
     rendered: list[_JsonObject] = []
     for raw_block in content:
@@ -706,7 +737,7 @@ def _render_prior_content_blocks(content: object) -> list[_JsonObject]:
                 continue
 
         rendered.append(
-            _text_block(json.dumps(_redact_inline_base64(raw_block), ensure_ascii=True))
+            _text_block(json.dumps(_redact_inline_base64(raw_block), ensure_ascii=False))
         )
     return rendered
 
@@ -4241,6 +4272,10 @@ class ClaudeSDKExecutor(Executor):
             and getattr(sdk, "HookMatcher", None) is not None
         )
 
+    def _uses_workspace_profile(self) -> bool:
+        """Whether this session runs first-party Claude for the local workspace agent."""
+        return self._agent_name == _WORKSPACE_AGENT_NAME and not self._gateway
+
     def _base_tools(self, sdk: _ClaudeSDK) -> list[str]:
         """Native Claude Code tools exposed to the model.
 
@@ -4393,11 +4428,12 @@ class ClaudeSDKExecutor(Executor):
             consents.discard(key)
             evaluated.discard(key)
             if not isinstance(payload, dict) or not isinstance(payload.get("tool_input"), dict):
-                return fail_closed_hook_output("PreToolUse", "Invalid Bash tool input")
+                return fail_closed_hook_output("PreToolUse", "Invalid shell tool input")
+            shell_tool = str(payload.get("tool_name") or "Bash")
             try:
-                result = await self._evaluate_tool_call_policy("Bash", payload["tool_input"])
+                result = await self._evaluate_tool_call_policy(shell_tool, payload["tool_input"])
             except Exception:
-                logger.exception("Bash policy hook failed; denying the call")
+                logger.exception("%s policy hook failed; denying the call", shell_tool)
                 return fail_closed_hook_output("PreToolUse")
             if getattr(result, "behavior", None) == "deny":
                 return evaluation_response_to_hook_output(
@@ -4415,7 +4451,9 @@ class ClaudeSDKExecutor(Executor):
         entries = list(hooks.get("PreToolUse") or [])
         entries.append(
             hook_matcher(
-                matcher="Bash", timeout=self._ASK_QUESTION_HOOK_TIMEOUT_S, hooks=[gate_bash]
+                matcher=f"^({'|'.join(_NATIVE_SHELL_TOOLS)})$",
+                timeout=self._ASK_QUESTION_HOOK_TIMEOUT_S,
+                hooks=[gate_bash],
             )
         )
         hooks["PreToolUse"] = entries
@@ -4427,7 +4465,7 @@ class ClaudeSDKExecutor(Executor):
             async def can_use_tool(
                 tool_name: str, tool_input: ToolArgs, perm_ctx: object
             ) -> object:
-                if tool_name == "Bash":
+                if tool_name in _NATIVE_SHELL_TOOLS:
                     tool_use_id = getattr(perm_ctx, "tool_use_id", None)
                     key = json.dumps((getattr(perm_ctx, "agent_id", None), tool_use_id))
                     # Another hook can rewrite input after our policy evaluation.
@@ -4856,6 +4894,14 @@ class ClaudeSDKExecutor(Executor):
         # via its own conversation store.
         # Skill interpolation needs Bash, contained with the entire CLI.
         base_tools: list[str] = self._base_tools(sdk)
+        workspace_profile = self._uses_workspace_profile() and not brokered
+        if (
+            workspace_profile
+            and self._cwd
+            and not (self._prepared_cli is not None and self._prepared_cli.sandboxed)
+        ):
+            env["CLAUDE_CODE_USE_POWERSHELL_TOOL"] = "1"
+            base_tools.extend(_WORKSPACE_TOOLS)
         if self._prepared_cli is not None and self._prepared_cli.sandboxed:
             base_tools.append("Bash")
         # Bundle skills are exposed via the SDK's plugin mechanism.
@@ -4935,6 +4981,11 @@ class ClaudeSDKExecutor(Executor):
             # display="summarized" so Opus 4.7+ / Fable streams thinking text
             # (their default is "omitted").
             options_kwargs["thinking"] = {"type": "adaptive", "display": "summarized"}
+        if workspace_profile and model in _WORKSPACE_MODELS:
+            env["CLAUDE_CODE_AUTO_COMPACT_WINDOW"] = str(_WORKSPACE_CONTEXT_WINDOW)
+            env["CLAUDE_CODE_MAX_OUTPUT_TOKENS"] = str(_WORKSPACE_MAX_OUTPUT_TOKENS)
+            options_kwargs["max_turns"] = None
+            options_kwargs.setdefault("effort", "max")
         options = sdk.ClaudeAgentOptions(**options_kwargs)
         built_options.append(options)
         if self._cli_path:
@@ -5761,6 +5812,11 @@ class ClaudeSDKExecutor(Executor):
         :param cfg: The turn's executor config, carrying any model override.
         :returns: The window in tokens.
         """
+        if (
+            self._uses_workspace_profile()
+            and (cfg.model or self._model_override) in _WORKSPACE_MODELS
+        ):
+            return _WORKSPACE_CONTEXT_WINDOW
         base_model = self._model_override if cfg.model else await self._spec_or_default_model()
         # Off-loop: the window lookup may fetch the model catalog.
         return await run_sync_on_thread(

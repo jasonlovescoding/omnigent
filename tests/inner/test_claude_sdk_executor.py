@@ -4,6 +4,7 @@ import asyncio
 import base64
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -151,6 +152,21 @@ class TestPromptExtraction(unittest.TestCase):
         self.assertIn('tool call: {"tool": "weather", "args": {"city": "NYC"}}', fresh)
         self.assertEqual(fresh.count("Warmer than NYC?"), 1)
         self.assertEqual(executor._build_prompt(messages, resume_session=True), "Warmer than NYC?")
+
+    def test_replayed_tool_arguments_keep_non_ascii_text_readable(self):
+        executor = self._make_executor()
+        prompt = executor._build_prompt(
+            [
+                {"role": "user", "content": "first"},
+                {
+                    "role": "tool_call",
+                    "content": {"tool": "search", "args": {"q": "\u76ee\u5f55"}},
+                },
+                {"role": "user", "content": "second"},
+            ],
+            resume_session=False,
+        )
+        self.assertIn('"q": "\u76ee\u5f55"', prompt)
 
     def test_resumed_session_includes_all_trailing_user_messages(self):
         """Batched buffered steers: all trailing user messages must reach the SDK.
@@ -7863,7 +7879,9 @@ async def test_bash_policy_hook_enforces_guardrails_in_bypass_mode(
     executor._install_bash_policy_hook(sdk, options)
     assert options.hooks["PreToolUse"][0] is skill_hook
     bash_hook = options.hooks["PreToolUse"][-1]
-    assert bash_hook.matcher == "Bash"
+    assert re.search(bash_hook.matcher, "Bash")
+    assert re.search(bash_hook.matcher, "PowerShell")
+    assert not re.search(bash_hook.matcher, "BashOutput")
     assert bash_hook.timeout == executor._ASK_QUESTION_HOOK_TIMEOUT_S
 
     arguments = {"command": "printf permitted"}
@@ -8931,6 +8949,47 @@ async def test_fresh_client_replays_history_within_the_turn_models_window(
         catalog_lookup.assert_not_called()
     else:
         catalog_lookup.assert_called_once_with(model_override)
+
+
+async def test_shell_policy_hook_reports_the_tool_that_was_called() -> None:
+    import claude_agent_sdk as sdk
+
+    from omnigent.inner.claude_sdk_executor import ClaudeSDKExecutor
+
+    executor = ClaudeSDKExecutor()
+    executor._policy_evaluator = AsyncMock(
+        return_value=SimpleNamespace(action="POLICY_ACTION_ALLOW", reason="")
+    )
+    options = sdk.ClaudeAgentOptions()
+    executor._install_bash_policy_hook(sdk, options)
+    arguments = {"command": "Get-Location"}
+    await options.hooks["PreToolUse"][-1].hooks[0](
+        {"tool_name": "PowerShell", "tool_input": arguments}, "shell-call", {}
+    )
+    executor._policy_evaluator.assert_awaited_once_with(
+        "PHASE_TOOL_CALL", {"name": "PowerShell", "arguments": arguments}
+    )
+
+
+@pytest.mark.parametrize(
+    ("agent_name", "expected_window"), [("superagent", 1_000_000), ("other-agent", 200_000)]
+)
+async def test_workspace_agent_replay_leaves_half_the_window_free(
+    agent_name, expected_window
+) -> None:
+    """The workspace agent gets the model's full window; replay still uses only half."""
+    from omnigent.inner.claude_sdk_executor import ClaudeSDKExecutor
+
+    executor = ClaudeSDKExecutor(model="claude-opus-5-6", agent_name=agent_name)
+    config = ExecutorConfig(model="claude-opus-5-6")
+    messages = [{"role": "user", "content": "first"}, {"role": "user", "content": "second"}]
+    with (
+        patch("omnigent.llms.context_window.get_model_context_window", return_value=200_000),
+        patch.object(executor, "_build_prompt", return_value="prompt") as build_prompt,
+    ):
+        await executor._fresh_session_prompt(messages, config)
+
+    assert build_prompt.call_args.kwargs["history_token_budget"] == expected_window // 2
 
 
 @pytest.mark.asyncio

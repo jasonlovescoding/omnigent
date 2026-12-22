@@ -2023,6 +2023,54 @@ def test_translate_input_to_messages_carries_tool_history() -> None:
     assert "QUJD" not in messages[6]["content"]
 
 
+def test_replayed_tool_history_shortens_only_old_payloads() -> None:
+    """Old tool payloads keep their opening; recent ones and all dialogue stay whole."""
+    from omnigent.runtime.harnesses._executor_adapter import (
+        _REPLAYED_AGED_TOOL_MAX_BYTES,
+        _translate_input_to_messages,
+    )
+
+    opening = {"type": "message", "role": "user", "content": "q" * 5_000}
+    input_value: list[dict[str, Any]] = [opening]
+    for index in range(20):
+        call_id = f"call_{index}"
+        input_value.append(
+            {
+                "type": "function_call",
+                "call_id": call_id,
+                "name": "shell",
+                "arguments": json.dumps(
+                    {"command": f"run-{index} " + "c" * 4_000, "count": index}
+                ),
+            }
+        )
+        input_value.append(
+            {
+                "type": "function_call_output",
+                "call_id": call_id,
+                "output": f"result-{index} " + "o" * 10_000,
+            }
+        )
+    input_value.append({"type": "message", "role": "user", "content": "next"})
+
+    messages = _translate_input_to_messages(input_value, include_tool_history=True)
+
+    assert messages[0]["content"] == "q" * 5_000
+    assert len(messages) == len(input_value)
+    results = [m["content"] for m in messages if m["role"] == "tool_result"]
+    calls = [m["content"] for m in messages if m["role"] == "tool_call"]
+    assert results[-1] == "result-19 " + "o" * 10_000
+    assert calls[-1]["args"]["command"].endswith("c" * 4_000)
+    assert results[0].startswith("result-0 ")
+    assert len(results[0]) < _REPLAYED_AGED_TOOL_MAX_BYTES + 100
+    assert "[output truncated by omnigent:" in results[0]
+    assert calls[0]["tool"] == "shell"
+    assert calls[0]["args"]["count"] == 0
+    assert calls[0]["args"]["command"].startswith("run-0 ")
+    assert len(calls[0]["args"]["command"]) < _REPLAYED_AGED_TOOL_MAX_BYTES + 100
+    assert sum(len(result) for result in results) < 90_000
+
+
 # ── MCP tool-call observed/dispatch correlation ──────────
 #
 # These unit tests pin the queue mechanic that fixes the tool-call
