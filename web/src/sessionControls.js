@@ -8,6 +8,11 @@ import {
   claudeModels,
   claudeEfforts,
   harnessOf,
+  claudeDesc,
+  deepseekModels,
+  deepseekEfforts,
+  isDeepSeek,
+  vendorOf,
 } from "./lib/localChoices";
 
 /* Local-only controls: this file never runs in an embed, so it calls fetch directly. */
@@ -34,9 +39,11 @@ import {
     try {
       const before = await readSession(id);
       if (before.status !== "idle") throw Error("请等当前回合结束后再切换。");
+      const billing = routes[target] ? "，按 API 用量从你的余额扣费" : "";
+      const images = target === "deepseek-v4-pro" ? "\n它看不到图片，图片会被替换成占位文字。" : "";
       if (
         !confirm(
-          `切换到 ${modelName(target)}？\n会话和工作区不变，下一条消息起由它回答，并会收到此前的对话、图片和工具结果。\n页面会刷新，请先保存未发送的草稿。`,
+          `切换到 ${modelName(target)}？\n会话和工作区不变，下一条消息起由它回答。此前的对话、图片和工具结果会发送给 ${vendorOf(target)}${billing}。${images}\n页面会刷新，请先保存未发送的草稿。`,
         )
       )
         return;
@@ -380,8 +387,7 @@ import {
     function sync() {
       if (!host?.isConnected) return;
       if (slot) {
-        host.querySelector('[data-sa-panel="permission"]')?.toggleAttribute("hidden", isClaude());
-        for (const k of isClaude() ? ["model"] : ["permission", "model"]) {
+        for (const k of ["permission", "model"]) {
           const b = button(
             k,
             (el) => host.append(el),
@@ -412,8 +418,7 @@ import {
         gear.setAttribute("aria-expanded", String(panel === "model"));
         gear.removeAttribute("title");
       }
-      if (isClaude()) document.getElementById("sa-permission")?.remove();
-      else if (machine) {
+      if (machine) {
         const b = button(
           "permission",
           (el) => machine.parentElement.after(el),
@@ -537,6 +542,8 @@ import {
     const line = (label, val) =>
       `<div class="line"><span>${esc(label)}</span><b>${esc(val)}</b></div>`;
     const isClaude = () => meta.harness === "claude-sdk";
+    // What a session does before the user picks a permission.
+    const unset = () => (isClaude() ? "auto" : "default");
     function draw() {
       if (!host?.isConnected) return;
       const d = data,
@@ -551,14 +558,16 @@ import {
         actual = d.model;
       const def = routes[m] ? routes[m].default : d.defaults?.[m] || d.default;
       const levels = isClaude()
-        ? claudeEfforts
+        ? isDeepSeek(m)
+          ? deepseekEfforts
+          : claudeEfforts
         : routes[m]
           ? ["low", "high", "max"]
           : d.models?.[m] || [];
       const mode =
         slot?.sa192.pending && !d.prefs?.mode
           ? null
-          : d.prefs?.mode || (landing() || d.prefs ? "default" : null);
+          : d.prefs?.mode || (landing() || d.prefs ? unset() : null);
       const preference = modes[mode] || legacy[mode] || "权限待确认";
       const now = Date.now();
       const fresh = (t) => now >= t && now - t < 300000;
@@ -637,7 +646,7 @@ import {
                   option(
                     "model_override",
                     name,
-                    modelName(name).replace(/^Claude /, ""),
+                    modelName(name).replace(/^(Claude|DeepSeek) /, ""),
                     m === name,
                   ),
                 )
@@ -647,22 +656,24 @@ import {
           mine && m && !names.includes(m) ? [m, ...names] : names;
         // A side-chat draft inherits the parent harness, so it only offers GPT models.
         if (!slot?.sa192.pending)
-          group("Claude", "Max 订阅 · 1M 上下文", withCurrent(claudeModels, isClaude()));
+          group(
+            "Claude",
+            "Max 订阅 · 1M 上下文",
+            withCurrent(claudeModels, isClaude() && !isDeepSeek(m)),
+          );
         const front = Array.isArray(d.front_models)
           ? d.front_models
           : ["gpt-6.3-astra", "gpt-6.2-sol"].filter((name) => Object.hasOwn(d.models || {}, name));
-        group("OpenAI", "Codex 订阅", withCurrent(front, !isClaude() && !routes[m]));
-        const paid = [
-          ["codex-deepseek-flash", "deepseek-flash"],
-          ["codex-glm-5.3-flash", "zai-org/GLM-5.3-Flash"],
-        ].filter(
-          ([, key]) =>
-            d.providers?.[key] &&
-            (key === "deepseek-flash"
-              ? d.levels?.some(
-                  (x) => x.split(" ·")[0].replaceAll("-", " ") === d.providers[key].name,
-                )
-              : d.sf === "已列出"),
+        group("OpenAI", "Codex 订阅 · 872K 上下文", withCurrent(front, !isClaude() && !routes[m]));
+        const yuan = /CNY ([\d.]+)/.exec(d.balance || "")?.[1];
+        if (!slot?.sa192.pending && (d.providers?.["deepseek-flash"] || isDeepSeek(m)))
+          group(
+            "DeepSeek",
+            `按量计费 · 1M 上下文${yuan ? " · 余 ¥" + esc(yuan) : ""}`,
+            withCurrent(deepseekModels, isDeepSeek(m)),
+          );
+        const paid = [["codex-glm-5.3-flash", "zai-org/GLM-5.3-Flash"]].filter(
+          ([, key]) => d.providers?.[key] && d.sf === "已列出",
         );
         if (!isClaude())
           group(
@@ -674,7 +685,9 @@ import {
             ),
           );
       } else if (panel === "permission") {
-        if (!landing()) {
+        const about = isClaude() ? claudeDesc : desc;
+        if (isClaude()) html += "<small>修改从下一条消息生效，对 Claude 和 DeepSeek 相同。</small>";
+        else if (!landing()) {
           const policy =
             { never: "不询问", "on-request": "按请求审批" }[d.approval] || "审批待确认";
           const reviewer =
@@ -690,7 +703,7 @@ import {
           for (const [v, title] of Object.entries(modes))
             html += option("mode", v, title, mode === v).replace(
               `<button`,
-              `<button title="${desc[v]}" aria-description="${desc[v]}"`,
+              `<button title="${about[v]}" aria-description="${about[v]}"`,
             );
       } else {
         const item = (k, v, cls = "") =>
@@ -781,7 +794,12 @@ import {
       const model = isClaude()
         ? meta.model_override || meta.llm_model
         : meta.model_override || data.configured || data.model;
-      if (id !== "draft" && field === "model_override" && harnessOf(value) !== meta.harness) {
+      if (
+        id !== "draft" &&
+        !slot &&
+        field === "model_override" &&
+        (harnessOf(value) !== meta.harness || vendorOf(value) !== vendorOf(model))
+      ) {
         panel = "";
         draw();
         await switchHarness(id, value);
@@ -796,7 +814,8 @@ import {
         )
       )
         return;
-      if (field === "reasoning_effort" && routes[model] && value === "max") value = "xhigh";
+      if (field === "reasoning_effort" && routes[model] && !isClaude() && value === "max")
+        value = "xhigh";
       const ext = isClaude() ? undefined : data.prefs?.extended?.[model];
       const current =
         field === "mode"
@@ -806,7 +825,7 @@ import {
             : meta[field];
       if (
         !(slot?.sa192.pending && field === "mode" && !current) &&
-        (current || "default") === value
+        (current || (field === "mode" ? unset() : "default")) === value
       ) {
         panel = "";
         draw();
@@ -816,7 +835,7 @@ import {
         field === "mode" &&
         !confirm(
           `切换到 ${modes[value]}？
-${desc[value]}。
+${(isClaude() ? claudeDesc : desc)[value]}。
 不改变正在执行的回合。`,
         )
       )

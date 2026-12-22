@@ -5,7 +5,10 @@ import type { SideChatModelSettings } from "./sideChat";
 type ModeMap = Record<string, string>;
 export const cap = (x: string) =>
   x === "xhigh" ? "xHigh" : x ? x[0].toUpperCase() + x.slice(1) : "未知";
+/** Models billed per use by another vendor. DeepSeek runs through the Claude harness. */
 export const routes: Record<string, { vendor: string; name: string; default?: string }> = {
+  "deepseek-flash": { vendor: "DeepSeek", name: "DeepSeek V4.1 Flash", default: "max" },
+  "deepseek-v4-pro": { vendor: "DeepSeek", name: "DeepSeek V4 Pro", default: "max" },
   "codex-deepseek-flash": { vendor: "DeepSeek", name: "DeepSeek V4.1 Flash", default: "high" },
   "codex-deepseek-v4-pro": { vendor: "DeepSeek", name: "DeepSeek V4 Pro", default: "high" },
   "codex-glm-5.3-flash": { vendor: "SiliconFlow", name: "GLM-5.3-Flash" },
@@ -18,8 +21,14 @@ export const claudeModels = [
   "claude-haiku-5-5",
 ];
 export const claudeEfforts = ["low", "medium", "high", "xhigh", "max"];
+export const deepseekModels = ["deepseek-flash", "deepseek-v4-pro"];
+export const deepseekEfforts = ["low", "high", "max"];
+export const isDeepSeek = (model?: string | null) => !!model?.startsWith("deepseek-");
 export const harnessOf = (model?: string | null) =>
-  model?.startsWith("claude-") ? "claude-sdk" : "codex";
+  model?.startsWith("claude-") || isDeepSeek(model) ? "claude-sdk" : "codex";
+/** Who receives the conversation. Crossing vendors always asks first. */
+export const vendorOf = (model?: string | null) =>
+  isDeepSeek(model) ? "DeepSeek" : harnessOf(model) === "claude-sdk" ? "Anthropic" : "OpenAI";
 export const modelName = (x: string) =>
   routes[x]?.name ||
   x
@@ -43,6 +52,15 @@ export const desc: ModeMap = {
   auto: "允许修改工作区，由 Codex 自动审查其他权限请求",
   dontAsk: "允许修改工作区，自动拒绝需要额外批准的操作",
   default: "跳过命令审批，允许读写工作区外的文件和访问网络。仅建议在隔离环境中使用",
+};
+/** The Claude harness enforces the same choices with its own rules. */
+export const claudeDesc: ModeMap = {
+  manual: "读取文件无需批准，修改文件、运行命令或联网前询问",
+  acceptEdits: "自动允许工作区内的文件修改，运行其他命令或联网前询问",
+  plan: "只读文件并制定计划，禁止修改",
+  auto: "自动执行，运行前先审查有风险的操作",
+  dontAsk: "自动拒绝所有需要批准的操作",
+  default: "跳过所有审批，可读写工作区外的文件、运行任何命令和访问网络",
 };
 export interface Catalog {
   registered_role?: boolean;

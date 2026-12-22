@@ -90,6 +90,8 @@ from omnigent.util.reasoning_effort import CLAUDE_EFFORTS, validate_effort
 
 from ._subprocess_lifecycle import await_cleanup_task, close_anyio_subprocess_transport
 from .agent_env import clean_agent_env, declared_passthrough
+from .composer_settings import claude_permission_mode
+from .workspace_providers import WorkspaceProvider, is_third_party, workspace_provider
 from .async_utils import run_sync_on_thread
 from .claude_compaction import ClaudeCompactionTranscript, compaction_transport
 from .claude_gateway_shim import (
@@ -1390,6 +1392,9 @@ class _ClaudeClientState:
     loop: asyncio.AbstractEventLoop | None = None
     task: asyncio.Task[None] | None = None
     effort: str | None = None
+    # Launch-time choices; a change needs a new CLI.
+    permission_mode: str | None = None
+    provider: WorkspaceProvider | None = None
     transcript: ClaudeCompactionTranscript = field(default_factory=ClaudeCompactionTranscript)
     # Host-reported account state of each Claude MCP server when last checked.
     mcp_auth: dict[str, str] = field(default_factory=dict)
@@ -2979,6 +2984,7 @@ class ClaudeSDKExecutor(Executor):
         self._model_override = model
         self._context_window = context_window
         self._permission_mode = permission_mode
+        self._configured_permission_mode = permission_mode
         self._gateway = gateway
         self._databricks_profile = databricks_profile
         self._gateway_host = gateway_host.rstrip("/") if gateway_host else None
@@ -3403,6 +3409,7 @@ class ClaudeSDKExecutor(Executor):
                 loop=asyncio.get_running_loop(),
                 task=current_task,
                 effort=getattr(options, "effort", None),
+                permission_mode=self._permission_mode,
                 transcript=transcript,
                 mcp_auth=mcp_auth,
             )
@@ -4688,6 +4695,15 @@ class ClaudeSDKExecutor(Executor):
             yield ExecutorError(message=describe_exception(exc), retryable=False)
             return
 
+        provider: WorkspaceProvider | None = None
+        if self._uses_workspace_profile():
+            try:
+                self._permission_mode = claude_permission_mode(self._configured_permission_mode)
+                provider = workspace_provider(cfg.model or self._model_override)
+            except (OSError, ValueError) as exc:
+                yield ExecutorError(message=describe_exception(exc), retryable=False)
+                return
+
         session_key = self._session_key(messages)
         crashed_reason = self._crashed_sessions.get(session_key)
         if crashed_reason is not None:
@@ -4725,10 +4741,18 @@ class ClaudeSDKExecutor(Executor):
             yield ExecutorError(message=_MCP_BUSY_COMPACT_MESSAGE)
             return
         if state is not None and prompt != "/compact":
-            # Effort is a launch option, and a CLI busy with a timed-out MCP reconnect
+            # Effort, permissions and provider are launch options, and a CLI busy with a timed-out MCP reconnect
             # holds the prompt. Rebuild with history for conversational turns, but let
             # /compact operate on the existing client's context.
-            rebuild = state.effort != reasoning_effort or state.mcp_control_timed_out
+            rebuild = (
+                state.effort != reasoning_effort
+                or (
+                    self._uses_workspace_profile()
+                    and (state.permission_mode, state.provider)
+                    != (self._permission_mode, provider)
+                )
+                or state.mcp_control_timed_out
+            )
             if not rebuild:
                 try:
                     rebuild = not await self._reconnect_signed_in_mcp_servers(state)
@@ -4850,6 +4874,10 @@ class ClaudeSDKExecutor(Executor):
         if hermetic:
             # Claude Code builds older than that setting honor only this knob.
             env[_CLAUDE_CODE_ENABLE_CLAUDEAI_MCP_ENV] = "false"
+        if provider is not None:
+            env.update(provider.env())
+            env[_CLAUDE_CODE_ENABLE_CLAUDEAI_MCP_ENV] = "false"
+            api_key_helper = provider.api_key_helper
         from omnigent.mcp_disabled_servers import apply_claude_settings
 
         settings_payload = apply_claude_settings(
@@ -4994,7 +5022,7 @@ class ClaudeSDKExecutor(Executor):
             # display="summarized" so Opus 4.7+ / Fable streams thinking text
             # (their default is "omitted").
             options_kwargs["thinking"] = {"type": "adaptive", "display": "summarized"}
-        if workspace_profile and model in _WORKSPACE_MODELS:
+        if workspace_profile and (model in _WORKSPACE_MODELS or provider is not None):
             env["CLAUDE_CODE_AUTO_COMPACT_WINDOW"] = str(
                 _WORKSPACE_AUTO_COMPACT_TOKENS + _CLI_AUTO_COMPACT_MARGIN
             )
@@ -5008,7 +5036,7 @@ class ClaudeSDKExecutor(Executor):
         if self._cli_path:
             options.cli_path = self._cli_path
         if model:
-            options.model = model
+            options.model = provider.cli_model if provider is not None else model
         if self._cwd:
             options.cwd = self._cwd
         # The permission callback only handles calls Claude would prompt for.
@@ -5119,6 +5147,7 @@ class ClaudeSDKExecutor(Executor):
         except BaseException:
             await asyncio.to_thread(_release_client_cli, mcp_relay, cli_launcher)
             raise
+        client_state.provider = provider
         client = client_state.client
         runtime_connection = client_state.runtime_connection
         if mcp_relay is not None or cli_launcher is not None:
@@ -5831,7 +5860,10 @@ class ClaudeSDKExecutor(Executor):
         """
         if (
             self._uses_workspace_profile()
-            and (cfg.model or self._model_override) in _WORKSPACE_MODELS
+            and (
+                (cfg.model or self._model_override) in _WORKSPACE_MODELS
+                or is_third_party(cfg.model or self._model_override)
+            )
         ):
             return _WORKSPACE_CONTEXT_WINDOW
         base_model = self._model_override if cfg.model else await self._spec_or_default_model()

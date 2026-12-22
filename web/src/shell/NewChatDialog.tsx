@@ -6451,8 +6451,8 @@ function NewChatLandingContent({
   async function applyLaunchSettings(id: string) {
     if (!localControls) return;
     const url = `http://127.0.0.1:18765/${id}`;
-    if (harnessOf(choices.model_override) !== "codex") return;
-    for (const field of ["mode", "extended"]) {
+    const fields = harnessOf(choices.model_override) === "codex" ? ["mode", "extended"] : ["mode"];
+    for (const field of fields) {
       const value = choices[field];
       if (!value) continue;
       const model = choices.model;

@@ -75,3 +75,46 @@ def apply_composer_turn(
     elif getattr(owner, "_composer_extended", False):
         params["effort"] = original_effort or owner._default_effort
         owner._composer_extended = False
+
+
+# The composer's permission choices, as Claude Code permission modes.
+CLAUDE_PERMISSION_MODES = {
+    "manual": "default",
+    "acceptEdits": "acceptEdits",
+    "plan": "plan",
+    "auto": "auto",
+    "dontAsk": "dontAsk",
+    "default": "bypassPermissions",
+    # Older shell profiles, mapped to the closest mode that is no looser.
+    "read": "default",
+    "read-net": "default",
+    "workspace": "acceptEdits",
+    "workspace-net": "acceptEdits",
+}
+
+
+def claude_permission_mode(fallback, arguments=None, folder=None):
+    """Return the permission mode chosen for this conversation, or *fallback*.
+
+    An unreadable choice raises, so a turn never runs looser than the user set it.
+    """
+    import json
+    import re
+    import sys
+    from pathlib import Path
+
+    args = sys.argv if arguments is None else arguments
+    if "--conversation-id" not in args:
+        return fallback
+    sid = args[args.index("--conversation-id") + 1].replace("-", "")
+    if not re.fullmatch("[a-f0-9]{32}", sid):
+        return fallback
+    path = (folder or Path.home() / ".omnigent" / "composer-settings") / (sid + ".json")
+    if not path.exists():
+        return fallback
+    mode = json.loads(path.read_text(encoding="utf8")).get("mode")
+    if mode is None:
+        return fallback
+    if mode not in CLAUDE_PERMISSION_MODES:
+        raise ValueError(f"Unknown permission choice {mode!r}")
+    return CLAUDE_PERMISSION_MODES[mode]

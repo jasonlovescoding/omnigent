@@ -624,6 +624,8 @@ def _find_codex_cli() -> str | None:
 # :class:`~omnigent.inner.genie_executor.GenieExecutor`) reads ``GENIE_HOME`` /
 # ``~/.genie`` instead.
 _DEFAULT_HOME_ENV_VAR = "CODEX_HOME"
+# Codex's own provider, which a ChatGPT login uses.
+_BUILTIN_MODEL_PROVIDER = "openai"
 _DEFAULT_HOME_DIR_NAME = ".codex"
 
 
@@ -5831,7 +5833,12 @@ class CodexExecutor(Executor):
             state = self._session_states.setdefault(session_key, _CodexSessionState())
         from omnigent.inner.local_chat import Bridge, MODELS
         external = signature[0] in MODELS
-        if external and (self._signer_backed or self._brokered_gateway or self._gateway or self._model_provider_override):
+        if external and (
+            self._signer_backed
+            or self._brokered_gateway
+            or self._gateway
+            or self._model_provider_override not in (None, _BUILTIN_MODEL_PROVIDER)
+        ):
             raise ValueError("Local chat unavailable for managed providers")
         app_session = self._app_session_factory(
             codex_path=self._codex_path,
@@ -5910,7 +5917,9 @@ class CodexExecutor(Executor):
         # Per-request selection wins over the spec default. Native aliases on
         # CLI-config providers still defer to the CLI's configured model.
         model = cfg.model or self._model_override
-        if self._model_provider_override is not None:
+        # The subscription pins Codex's built-in provider, which serves every id
+        # the user can pick. Dropping the choice would silently run the default.
+        if self._model_provider_override not in (None, _BUILTIN_MODEL_PROVIDER):
             if not (
                 model is not None
                 and is_databricks_model_id(model)

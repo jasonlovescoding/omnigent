@@ -11,6 +11,7 @@ import sys
 import tempfile
 import tomllib
 import unittest
+from contextlib import suppress
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -7925,3 +7926,30 @@ async def test_disabled_mcp_restarts_plan_from_original_baseline(disabled_mcp_se
         ("base=true",),
     ]
     assert harness.session._codex_config_overrides == ["base=true"]
+
+
+@pytest.mark.parametrize(
+    ("pinned", "expected"), [("openai", "gpt-6.2-sol"), ("my-gateway", None), (None, "gpt-6.2-sol")]
+)
+def test_subscription_pin_keeps_the_chosen_model(
+    monkeypatch: pytest.MonkeyPatch, pinned: str | None, expected: str | None
+) -> None:
+    """Only a custom provider defers to its own model; the ChatGPT login serves the pick."""
+    seen: list[str | None] = []
+
+    async def stop(self: CodexExecutor, key: str, state: object, *, signature: tuple, **_: object):
+        seen.append(signature[0])
+        raise RuntimeError("stop")
+
+    monkeypatch.setattr(CodexExecutor, "_ensure_app_session", stop)
+    with patch("omnigent.inner.codex_executor._find_codex_cli", return_value="codex"):
+        executor = CodexExecutor(model_provider_override=pinned)
+
+    async def run() -> None:
+        messages = [{"role": "user", "content": "hi"}]
+        async for _ in executor.run_turn(messages, [], "", ExecutorConfig(model="gpt-6.2-sol")):
+            pass
+
+    with suppress(RuntimeError):
+        asyncio.run(run())
+    assert seen == [expected]

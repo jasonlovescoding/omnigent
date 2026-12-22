@@ -88,6 +88,11 @@ def find_model_context_window(model: str) -> int | None:
     encoded = _encoded_context_window(model)
     if encoded is not None:
         return encoded
+    from omnigent.inner.workspace_providers import local_context_window
+
+    local_window = local_context_window(model)
+    if local_window is not None:
+        return local_window
     catalog_window = _catalog_context_window(model)
     if catalog_window is not None:
         return catalog_window
