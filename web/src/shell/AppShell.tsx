@@ -3529,6 +3529,7 @@ function AppShellImpl() {
       isClaudeNative,
       isNativeWrapper,
       isTerminalFirst: terminalFirst,
+      sessionOnline: liveness.kind === "online",
       isShellView,
       view: panelOpen ? "terminal" : "chat",
       terminalViewKey: panelInitialKey,
@@ -3539,6 +3540,7 @@ function AppShellImpl() {
     [
       isClaudeNative,
       isNativeWrapper,
+      liveness.kind,
       terminalFirst,
       isShellView,
       panelOpen,

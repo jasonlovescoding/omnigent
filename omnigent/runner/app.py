@@ -8072,7 +8072,10 @@ def create_runner_app(
                                     # the up-front spinner, so drop the pending flag and
                                     # skip the stream-end `failed` fallback.
                                     _sdk_compact_inprogress.discard(conv_id)
-                                    if await _handle_harness_compaction(conv_id, event):
+                                    # Codex keeps the compacted context inside its live thread.
+                                    # Its completion label is not a replayable conversation summary.
+                                    # Preserve full transcript for cold recovery.
+                                    if _session_harness_name(conv_id) != "codex" and await _handle_harness_compaction(conv_id, event):
                                         del _text_acc[:_text_acc_before_tool]
                                         _text_acc_before_tool = 0
 
@@ -9856,6 +9859,8 @@ def create_runner_app(
         "hermes-native": _handle_hermes_native_compact,
         "qwen-native": _handle_qwen_native_compact,
         "devin-native": _handle_devin_native_compact,
+        # Shared SDK slash-command dispatch. Each executor owns its own protocol.
+        "codex": _handle_claude_sdk_compact,
         "claude-sdk": _handle_claude_sdk_compact,
     }
 

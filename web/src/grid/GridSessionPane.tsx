@@ -482,6 +482,7 @@ export function GridSessionPane({
         isClaudeNative,
         isNativeWrapper: isNativeWrapper(wrapper),
         isTerminalFirst: terminalFirst,
+        sessionOnline: liveness.kind === "online",
         isShellView: false,
         view,
         terminalViewKey: null,

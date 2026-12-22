@@ -46,7 +46,19 @@ export function WorkspaceMarkdownImage({ path, alt }: { path: string; alt: strin
   const environment = useWorkspaceEnvironment(usesViewerWorkspace ? undefined : conversationId);
   const root = usesViewerWorkspace ? viewerPaths.root : (environment.data?.root ?? null);
   const home = usesViewerWorkspace ? viewerPaths.home : (environment.data?.home ?? null);
-  const resolved = root ? resolveChatFilePath(path.replace(/^(\.\/)+/, ""), root, home) : null;
+  let candidate = path.replace(/^(\.\/)+/, "");
+  if (/^\/?[a-z]:\//i.test(candidate)) {
+    const prefix = (root ?? "").replaceAll("\\", "/").replace(/\/+$/, "") + "/";
+    const absolute = candidate.replace(/^\//, "");
+    const relative = absolute.slice(prefix.length);
+    candidate =
+      /^[a-z]:\//i.test(prefix) &&
+      absolute.toLowerCase().startsWith(prefix.toLowerCase()) &&
+      !/^(?:\/|~)|:/.test(relative)
+        ? relative
+        : "";
+  }
+  const resolved = root ? resolveChatFilePath(candidate, root, home) : null;
   // A path outside the workspace may sit in a nested worker's workspace (e.g. its sibling
   // worktree); the server serves it only from a family session's workspace.
   const previewPath = resolved?.path ?? null;

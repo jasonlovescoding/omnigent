@@ -1,3 +1,5 @@
+import "./sessionControls.js";
+import "./contextMeter.js";
 import { RateLimitBanner } from "@/components/RateLimitBanner";
 import { ServerRestartBanner } from "@/components/ServerRestartBanner";
 import { appConfig } from "./appConfig";

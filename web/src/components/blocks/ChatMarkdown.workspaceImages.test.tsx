@@ -123,6 +123,31 @@ function renderMarkdown(
 }
 
 describe("assistant workspace markdown images", () => {
+  it.each(["C:/Project/.local/cuts.jpg", "/c:/project/.local/cuts.jpg", ".local/cuts.jpg"])(
+    "loads %s under the Windows workspace only",
+    async (path) => {
+      renderMarkdown(`![切角方颌与古装群像](${path})`, {
+        viewer: { ...VIEWER, workspaceRoot: "C:\\Project" },
+      });
+      await screen.findByRole("button", { name: "Zoom image: 切角方颌与古装群像" });
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/v1/sessions/session-main/resources/environments/default/filesystem/.local/cuts.jpg?scope=workspace",
+        expect.anything(),
+      );
+    },
+  );
+  it.each([
+    "C:/Project2/shot.png",
+    "D:/Project/shot.png",
+    "C:/Project/../shot.png",
+    "C:/Project//shot.png",
+  ])("keeps foreign or malformed Windows paths inert %s", async (path) => {
+    renderMarkdown(`![Screenshot](${path})`, {
+      viewer: { ...VIEWER, workspaceRoot: "C:\\Project" },
+    });
+    await screen.findByRole("img", { name: "Screenshot" });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
   it.each([false, true])(
     "loads an authenticated blob in streaming=%s replies",
     async (streaming) => {

@@ -1042,7 +1042,7 @@ it("uses the terminal default and changes startup into a scoped resume action", 
 });
 
 it("keeps failed automatic recovery across grid view switches", async () => {
-  fixture.labels = { "omnigent.ui": "terminal" };
+  fixture.labels = { "omnigent.ui": "terminal", "omnigent.wrapper": "claude-code-native-ui" };
   fixture.hostOnline = true;
   vi.mocked(retrySession).mockClear().mockRejectedValueOnce(new Error("Recovery unavailable"));
   render(

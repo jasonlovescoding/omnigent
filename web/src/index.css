@@ -3706,3 +3706,18 @@ main[data-shell-header="hidden"] .extension-view-status {
 ::highlight(diff-review-find-current) {
   background-color: color-mix(in oklch, var(--warning) 70%, transparent);
 }
+
+/* Keep the native agent switcher accessible beside the local model controls. */
+[data-sa-launch]:has(#sa-model) [data-testid="new-chat-landing-agent-select"] {
+  min-width: 24px;
+  width: 24px;
+  padding-inline: 3px;
+  justify-content: center;
+}
+[data-sa-launch]:has(#sa-model) [data-testid="new-chat-landing-agent-select"] :is([data-testid="new-chat-landing-agent-icon"], [data-testid="new-chat-landing-agent-config-value"]) {
+  display: none;
+}
+/* The local composer already includes effort in its combined model label. */
+[data-testid="composer-agent-model-value"][data-sa-original] + [data-testid="composer-agent-effort-value"] {
+  display: none;
+}

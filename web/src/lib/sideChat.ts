@@ -71,6 +71,8 @@ export function isSideChatCommand(text: string): boolean {
 
 /** Optional model and effort picks for a side chat’s first turn. */
 export interface SideChatModelSettings {
+  localMode?: string;
+  localEffort?: string;
   modelOverride?: string;
   reasoningEffort?: string | null;
 }

@@ -10,6 +10,20 @@ import { useTerminalFirst } from "./TerminalFirstContext";
 
 const ignoreViewChange = () => {};
 
+// A connected SDK session can have no hosted REPL. Resume cannot fix that.
+// Keep the way back to chat and the recovery controls for offline sessions.
+function canSwitchViews(ctx: ReturnType<typeof useTerminalFirst>) {
+  return (
+    ctx?.isTerminalFirst &&
+    !ctx.isShellView &&
+    (ctx.view === "terminal" ||
+      ctx.isNativeWrapper ||
+      !ctx.sessionOnline ||
+      ctx.terminalsAvailable ||
+      ctx.terminalStartingUp)
+  );
+}
+
 /**
  * Header Chat/Terminal switcher for terminal-first sessions. Two icon
  * segments in a shared track show both destinations at once, so the
@@ -42,11 +56,11 @@ export function ViewModeToggle({
   const ctx = useTerminalFirst();
   const isMobile = useIsMobileViewport();
   useViewModeToggleHotkey({
-    enabled: Boolean(hotkeyEnabled && ctx?.isTerminalFirst && !ctx.isShellView),
+    enabled: Boolean(hotkeyEnabled && canSwitchViews(ctx)),
     view: ctx?.view ?? "chat",
     setView: ctx?.setView ?? ignoreViewChange,
   });
-  if (!ctx || !ctx.isTerminalFirst || ctx.isShellView) return null;
+  if (!ctx || !canSwitchViews(ctx)) return null;
   // Mobile folds the switch into the header kebab (ViewModeMenuItems).
   if (isMobile && !alwaysVisible) return null;
 
@@ -170,7 +184,7 @@ function ViewModeSegment({
  */
 export function ViewModeMenuItems() {
   const ctx = useTerminalFirst();
-  if (!ctx || !ctx.isTerminalFirst || ctx.isShellView) return null;
+  if (!ctx || !canSwitchViews(ctx)) return null;
 
   const { view, setView, terminalStartingUp } = ctx;
   const terminalLabel = terminalStartingUp ? "Terminal (starting up…)" : "Terminal";

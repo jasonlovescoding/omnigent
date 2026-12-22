@@ -325,6 +325,7 @@ function SideChatScopes({ childId, children }: { childId: string; children: Reac
 export function SideChatPane({
   childId,
   selectionParentId,
+  draftParentId,
   onStart,
   pendingHarness,
   readOnly: restoredReadOnly = false,
@@ -335,6 +336,7 @@ export function SideChatPane({
 }: {
   childId: string;
   selectionParentId?: string;
+  draftParentId?: string;
   onStart?: (text: string) => Promise<void>;
   /** A pending tab's parent harness, which its fork runs. */
   pendingHarness?: string | null;
@@ -363,7 +365,7 @@ export function SideChatPane({
     isLoading: sessionLoading,
     error: sessionError,
   } = useSession(pending ? null : childId);
-  const { session: draftSource } = useSession(pending ? (selectionParentId ?? null) : null);
+  const { session: draftSource } = useSession(pending ? (draftParentId ?? selectionParentId ?? null) : null);
   const readOnly =
     restoredReadOnly ||
     (session?.labels?.["omnigent.closed"] === "true" &&

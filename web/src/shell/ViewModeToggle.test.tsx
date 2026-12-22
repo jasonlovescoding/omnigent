@@ -94,6 +94,13 @@ describe("ViewModeToggle", () => {
     expect(container).toBeEmptyDOMElement();
   });
 
+  it("hides the switch for a connected SDK session without a REPL", () => {
+    const ctx = makeCtx({ isNativeWrapper: false, sessionOnline: true, terminalsAvailable: false });
+    expect(renderToggle(ctx).container).toBeEmptyDOMElement();
+    renderMenuItems(ctx);
+    expect(screen.queryByTestId("view-mode-menu-chat")).not.toBeInTheDocument();
+  });
+
   it("renders nothing on mobile — the switch folds into the header kebab", () => {
     isMobileMock.mockReturnValue(true);
     const { container } = renderToggle(makeCtx());

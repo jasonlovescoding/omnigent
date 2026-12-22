@@ -390,6 +390,23 @@ function restoreGitHubAttachments() {
   };
 }
 
+/** Keep drive letters from being parsed as URI schemes by sanitize. */
+function normalizeDriveImagePaths() {
+  return (tree: HastElement) => {
+    visitElements(tree, (node) => {
+      const props = node.properties;
+      if (
+        node.tagName === "img" &&
+        props &&
+        typeof props.src === "string" &&
+        /^[a-z]:\/(?!\/)/i.test(props.src)
+      ) {
+        props.src = `/${props.src}`;
+      }
+    });
+  };
+}
+
 /** Preserve local image paths for authenticated rendering, never as browser URLs. */
 function parkWorkspaceImages() {
   return (tree: HastElement) => {
@@ -490,6 +507,7 @@ function createStreamdownRehypePlugins(
     // Preserve local file URIs and line citations before sanitization.
     if (key === "sanitize") {
       sawSanitize = true;
+      if (allowWorkspaceImages) plugins.push(normalizeDriveImagePaths);
       if (markFileLinks) plugins.push(rewriteFileUriLinks);
       plugins.push(...withOmnigentSessionLinks(plugin));
       continue;

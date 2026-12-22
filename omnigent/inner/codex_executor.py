@@ -3315,6 +3315,7 @@ class _PendingToolResult:
 
 
 class _CodexAppServerSession:
+    _local_chat = None
     def __init__(
         self,
         *,
@@ -3834,6 +3835,9 @@ class _CodexAppServerSession:
 
     async def close(self) -> None:
         self._closing = True
+        if self._local_chat is not None:
+            self._local_chat.close()
+            self._local_chat = None
         current_loop = asyncio.get_running_loop()
         if self._loop is not None and self._loop is not current_loop:
             self._close_cross_loop()
@@ -4360,7 +4364,8 @@ class _CodexAppServerSession:
                 if self._disable_native_tools:
                     tool_config["features.shell_tool"] = False
                 params["config"] = tool_config
-            response = await self._request("thread/start", params)
+            from omnigent.inner.sdk_context import start_or_resume
+            response, is_new_thread = await start_or_resume(self, params)
             thread = response.get("result", {}).get("thread", {})
             raw_thread_id = thread.get("id")
             # The Codex App Server is required to return a thread id
@@ -4379,6 +4384,11 @@ class _CodexAppServerSession:
             )
             raw_model = response.get("result", {}).get("model")
             self._thread_model = raw_model if isinstance(raw_model, str) and raw_model else model
+            if self._codex_home_dir and self.thread_id and not getattr(self, "_local_chat", None):
+                try:
+                    (self._codex_home_dir / "sdk-compact-thread").write_text(self.thread_id, encoding="ascii")
+                except OSError:
+                    logger.warning("Could not publish local Codex compact capability")
             # Fresh thread: cumulative usage counters restart at zero.
             self._thread_usage_total_raw = None
             self._thread_usage_baseline_raw = None
@@ -4458,6 +4468,11 @@ class _CodexAppServerSession:
         if effort_via_turn_start:
             turn_params["effort"] = effort
             turn_params["summary"] = "detailed"
+        from omnigent.inner.composer_settings import apply_composer_turn
+
+        apply_composer_turn(
+            self, turn_params, self._thread_model or model, sandbox, reasoning_effort
+        )
         start_response = await self._request(
             "turn/start",
             turn_params,
@@ -5812,6 +5827,10 @@ class CodexExecutor(Executor):
                 state.closing = False
             # Another waiter may have registered a replacement during cleanup.
             state = self._session_states.setdefault(session_key, _CodexSessionState())
+        from omnigent.inner.local_chat import Bridge, MODELS
+        external = signature[0] in MODELS
+        if external and (self._signer_backed or self._brokered_gateway or self._gateway or self._model_provider_override):
+            raise ValueError("Local chat unavailable for managed providers")
         app_session = self._app_session_factory(
             codex_path=self._codex_path,
             cwd=effective_cwd,
@@ -5828,14 +5847,25 @@ class CodexExecutor(Executor):
             home_dir_name=self._home_dir_name,
             cli_owns_config=self._cli_owns_config,
         )
+        if external:
+            bridge = Bridge(signature[0])
+            app_session._local_chat = bridge
+            app_session._thread_model_provider = "localchat"
+            app_session._base_codex_config_overrides += tuple(bridge.overrides())
         app_session.elicitation_handler = self._app_server_elicitation_handler()
         state.app_session = app_session
         state.signature = signature
         return app_session
 
     def _app_server_elicitation_handler(self) -> CodexElicitationHandler | None:
-        """Return the app-server approval handler; codex runs with ``approvalPolicy: never``."""
-        return None
+        return self._composer_prompt
+
+    _form_elicitation_handler = None
+
+    async def _composer_prompt(self, request_id, params):
+        if self._form_elicitation_handler is None:
+            return ElicitationResult(action='decline')
+        return await self._form_elicitation_handler(request_id, params)
 
     async def run_turn(
         self,
@@ -5858,6 +5888,23 @@ class CodexExecutor(Executor):
             self._brokered_version_identity = validated_identity
         session_key = _session_key(messages)
         state = self._session_states.setdefault(session_key, _CodexSessionState())
+        from omnigent.inner.sdk_context import compact, requested
+        if requested(messages):
+            from omnigent.inner.executor import CompactionComplete, CompactionStarted
+            session = state.app_session
+            if session is None or not session.thread_id or getattr(session, '_local_chat', None):
+                yield ExecutorError(message="当前没有可压缩的活动 Codex 线程。", retryable=False)
+                return
+            yield CompactionStarted()
+            try:
+                tokens = await asyncio.wait_for(compact(session), timeout=300)
+            except (TimeoutError, RuntimeError, OSError) as exc:
+                yield ExecutorError(message=f"未取得压缩完成回执，请勿重复提交。{type(exc).__name__}", retryable=False)
+                return
+            yield CompactionComplete(summary="Codex 原生上下文压缩完成", token_count=tokens,
+                                     model=session._thread_model)
+            yield TurnComplete(response="已在当前 Codex 线程完成原生压缩。")
+            return
         # Per-request selection wins over the spec default. Native aliases on
         # CLI-config providers still defer to the CLI's configured model.
         model = cfg.model or self._model_override
@@ -5902,6 +5949,11 @@ class CodexExecutor(Executor):
             effective_cwd=effective_cwd,
         )
         sandbox_mode = _sandbox_mode(self._os_env_spec)
+        if getattr(app_session, "_local_chat", None):
+            reasoning_effort = {"xhigh":"max", "low":"low", "high":"high"}.get(reasoning_effort)
+            app_session._local_chat.effort = reasoning_effort
+            if reasoning_effort is None and model != "codex-glm-5.3-flash":
+                reasoning_effort = "high"
 
         try:
             async for event in app_session.run_turn(

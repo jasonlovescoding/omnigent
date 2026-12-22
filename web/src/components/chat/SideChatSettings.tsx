@@ -1,3 +1,5 @@
+import { LocalSideChoices } from "./LocalSideChoices";
+import { applyLocalChoices } from "@/lib/localChoices";
 import { useEffect, useMemo, useState } from "react";
 import { useIsMutating, useMutation, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
@@ -86,7 +88,16 @@ export function SideChatSettings({
   const [error, setError] = useState<string | null>(null);
   const mutation = useMutation({
     mutationKey,
-    mutationFn: (updates: SideChatModelSettings) => updateSession(session.id, updates),
+    mutationFn: async (updates: SideChatModelSettings) => {
+      const { localMode, localEffort, ...remote } = updates;
+      if (localMode || localEffort !== undefined)
+        await applyLocalChoices(session.id, {
+          ...updates,
+          modelOverride: updates.modelOverride ?? session.modelOverride ?? undefined,
+        });
+      return Object.keys(remote).length ? updateSession(session.id, remote) : session;
+    },
+    onSettled: () => queryClient.invalidateQueries({ queryKey: ["side-local", session.id] }),
     onSuccess: (updated) => {
       queryClient.setQueryData<Session>(["session", session.id], (previous) => ({
         ...previous,
@@ -145,10 +156,16 @@ export function SideChatSettings({
   const supportsEffort = shouldShowEffortPicker(capabilities, family);
   const efforts = supportsEffort ? effortLevelsForConv(capabilities, options, model, family) : [];
   const showModels = kind !== null && options.length > 0;
+  const local =
+    location.origin === "http://127.0.0.1:6767" &&
+    (session.harness === "codex" ||
+      (session.harness === "claude-sdk" && session.agentName === "superagent" && !draft)) &&
+    !nativeSession &&
+    (session.permissionLevel ?? 4) >= 4;
   if (
     !settingsSupported ||
     (nativeSession && (!nativeSide || draft)) ||
-    (!showModels && efforts.length === 0)
+    (!local && !showModels && efforts.length === 0)
   )
     return null;
   const disabled =
@@ -167,6 +184,19 @@ export function SideChatSettings({
     mutation.mutate(updates);
   }
 
+  if (local)
+    return (
+      <LocalSideChoices
+        id={session.id}
+        harness={session.harness ?? undefined}
+        draft={draft?.settings}
+        pending={!!draft}
+        disabled={!!disabled}
+        model={draft?.settings?.modelOverride ?? session.modelOverride ?? undefined}
+        effort={effort}
+        save={save}
+      />
+    );
   const configContent = (
     <>
       {error && (

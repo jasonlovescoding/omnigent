@@ -65,6 +65,7 @@ export interface TerminalFirstContextValue {
    * user shells open separately through the workspace rail.
    */
   terminalsAvailable: boolean;
+  sessionOnline?: boolean;
   /**
    * True while the terminal is coming up but its PTY is not available — drives
    * the spinner on the selectable "Terminal" segment. The single pill-facing

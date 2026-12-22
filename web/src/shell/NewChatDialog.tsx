@@ -27,6 +27,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { harnessOf } from "@/lib/localChoices";
 import { useNavigate, useReplaceSearchParams, useSearchParams } from "@/lib/routing";
 import { MAIN_CANVAS_ID } from "@/canvas/canvasLayout";
 import { CANVAS_QUERY_PARAM, canvasLocation } from "@/canvas/canvasNavigation";
@@ -6440,6 +6441,33 @@ function NewChatLandingContent({
     }
   }
 
+  const localControls =
+    !sandboxSelected &&
+    selectedAgent?.harness === "codex" &&
+    location.origin === "http://127.0.0.1:6767";
+  const [launchSettings, setLaunchSettings] = useState<Record<string, string>>({});
+  const launchKey = JSON.stringify([selectedProject, selectedHostId, effectiveAgentId]);
+  const choices = localControls && launchSettings.key === launchKey ? launchSettings : {};
+  async function applyLaunchSettings(id: string) {
+    if (!localControls) return;
+    const url = `http://127.0.0.1:18765/${id}`;
+    if (harnessOf(choices.model_override) !== "codex") return;
+    for (const field of ["mode", "extended"]) {
+      const value = choices[field];
+      if (!value) continue;
+      const model = choices.model;
+      const saved = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "text/plain" },
+        body: JSON.stringify({ field, value, model }),
+        signal: AbortSignal.timeout(4000),
+      });
+      if (!saved.ok) throw Error("无法应用新会话设置，未发送消息");
+      const { prefs } = await (await fetch(url, { signal: AbortSignal.timeout(4000) })).json();
+      if ((field === "mode" ? prefs.mode : prefs.extended?.[model]) !== value)
+        throw Error("新会话设置校验失败");
+    }
+  }
   async function handleCreate() {
     if (siblingSource && draftState.nestedProvisional !== nestedProvisional) return;
     // Captured before any await: a newer prompt link can replace the kept record
@@ -6581,30 +6609,34 @@ function NewChatLandingContent({
           ? currentFusionCombo(pickerFusion, fusionModelUid).modelUid
           : pickedModel;
       const normalizedModelOverride =
-        !smartRoutingHarnessSelected &&
-        !routingOwnsModel &&
-        // devin's Model+Effort live under its own `devinMode` capability (not
-        // `modelPicker`), so — like codex-native — pin the pick by harness or
-        // the New-Chat selection never reaches `_auto_create_devin_terminal`
-        // and Devin launches on its own config default.
-        (sandboxHasModelCatalog ||
-          agentSupportsModelPicker ||
-          nativeAgent?.harness === "codex-native" ||
-          nativeAgent?.harness === "devin-native") &&
-        submittedModel
-          ? submittedModel
-          : null;
+        choices.model_override !== undefined
+          ? choices.model_override || null
+          : !smartRoutingHarnessSelected &&
+              !routingOwnsModel &&
+              // devin's Model+Effort live under its own `devinMode` capability (not
+              // `modelPicker`), so — like codex-native — pin the pick by harness or
+              // the New-Chat selection never reaches `_auto_create_devin_terminal`
+              // and Devin launches on its own config default.
+              (sandboxHasModelCatalog ||
+                agentSupportsModelPicker ||
+                nativeAgent?.harness === "codex-native" ||
+                nativeAgent?.harness === "devin-native") &&
+              submittedModel
+            ? submittedModel
+            : null;
       const normalizedReasoningEffort =
-        !smartRoutingHarnessSelected &&
-        !routingOwnsModel &&
-        (sandboxDefaultModelsEnabled ||
-          agentSupportsPermissionMode ||
-          selectedNativeHarness === "pi-native" ||
-          nativeAgent?.harness === "codex-native" ||
-          nativeAgent?.harness === "devin-native") &&
-        pickedEffort
-          ? pickedEffort
-          : null;
+        choices.reasoning_effort !== undefined
+          ? choices.reasoning_effort || null
+          : !smartRoutingHarnessSelected &&
+              !routingOwnsModel &&
+              (sandboxDefaultModelsEnabled ||
+                agentSupportsPermissionMode ||
+                selectedNativeHarness === "pi-native" ||
+                nativeAgent?.harness === "codex-native" ||
+                nativeAgent?.harness === "devin-native") &&
+              pickedEffort
+            ? pickedEffort
+            : null;
       // Resolved default (shown when nothing is pinned): the catalog's default
       // row's provider-facing model id, else its row id.
       const defaultModelRow = pickerModelOptions.find((option) => option.isDefault);
@@ -6769,6 +6801,7 @@ function NewChatLandingContent({
         );
         data = { id: bundled.id };
         createdSessionId = data.id;
+        await applyLaunchSettings(data.id);
         launchedAgentId = bundled.agentId ?? null;
         // Route the new session's first requests by the host id it was created with.
         if (managedBundleHostId) setSessionHost(data.id, managedBundleHostId);
@@ -6932,7 +6965,9 @@ function NewChatLandingContent({
           // routing hint is separate from first-input delivery.
           harness_override: smartRoutingHarnessSelected
             ? AUTO_HARNESS_ID
-            : (pickedHarness ?? undefined),
+            : harnessOf(choices.model_override) === "claude-sdk"
+              ? "claude-sdk"
+              : (pickedHarness ?? undefined),
           smart_routing_message:
             smartRoutingHarnessSelected || pinnedNativeRoutes ? initialPrompt : undefined,
         });
@@ -7018,6 +7053,7 @@ function NewChatLandingContent({
         }
         data = { id: created.id };
         createdSessionId = data.id;
+        await applyLaunchSettings(data.id);
         // Register create_session (created → first AI activity), split by host.
         // New Chat is the only create path that can produce a managed sandbox;
         // interactionTelemetry completes/settles the span once the session runs.
@@ -7860,6 +7896,20 @@ function NewChatLandingContent({
             floating ? "min-h-0 w-full flex-1" : COMPOSER_COLUMN_WIDTH,
           )}
           data-testid="new-chat-landing-composer-surface"
+          data-sa-launch={
+            localControls
+              ? JSON.stringify({
+                  model_override: pickedModel,
+                  reasoning_effort: pickedEffort,
+                  ...choices,
+                })
+              : undefined
+          }
+          onInputCapture={(event) => {
+            const el = event.target;
+            if (localControls && el instanceof HTMLInputElement && el.id === "sa-launch-change")
+              setLaunchSettings({ ...JSON.parse(el.value), key: launchKey });
+          }}
         >
           {!isMobileViewport && workspaceControls}
           <form

@@ -1864,6 +1864,7 @@ function WorkspacePanelImpl({
         terminalReadOnly={!isOwnerLevel(permissionLevel)}
       >
         <SideChatPane
+          draftParentId={conversationId ?? undefined}
           childId={selectedSideChat}
           selectionParentId={
             (isMobile ? mobileSideChatsOpen : open && sideChatSelected) ? conversationId : undefined

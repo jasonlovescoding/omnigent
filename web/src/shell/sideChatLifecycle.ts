@@ -1,3 +1,4 @@
+import { applyLocalChoices } from "@/lib/localChoices";
 // Starting and closing side chats from the workspace rail. A side chat opens as an
 // empty draft tab; its first message creates the child conversation.
 
@@ -59,11 +60,21 @@ export function startSideChat({
         if (sendFailed) throw new Error("side chat send failed");
       });
   }
+  const requested = useChatStore.getState().sideChatComposers[draftKey]?.settings;
   return createSideChat(
     conversationId,
     useChatStore.getState().sideChatComposers[draftKey]?.settings,
   ).then(
-    ({ childSessionId }) => {
+    async ({ childSessionId }) => {
+      if (requested?.localMode || requested?.localEffort) {
+        try {
+          await applyLocalChoices(childSessionId, requested);
+        } catch (err) {
+          toast.error("侧聊设置未保存，未发送消息，草稿已保留");
+          await stopSession(childSessionId).catch(() => toast.error("未能关闭空侧聊"));
+          throw err;
+        }
+      }
       // We have the child id, so point THIS draft at it directly: overlapping
       // launches can't cross-assign. Seeding the draft fires sideChatToOpen,
       // which then just re-selects and reveals.
