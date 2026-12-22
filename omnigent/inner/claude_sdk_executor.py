@@ -201,6 +201,13 @@ _WORKSPACE_MODELS = frozenset(
 )
 _WORKSPACE_CONTEXT_WINDOW = 1_000_000
 _WORKSPACE_MAX_OUTPUT_TOKENS = 128_000
+# A live session keeps every tool result until it compacts, so one large result
+# is paid for on each later call. The model can still page through the rest.
+_WORKSPACE_TOOL_OUTPUT_ENV = {
+    "BASH_MAX_OUTPUT_LENGTH": "12000",
+    "CLAUDE_CODE_FILE_READ_MAX_OUTPUT_TOKENS": "10000",
+    "MAX_MCP_OUTPUT_TOKENS": "10000",
+}
 # Shell tools whose calls must pass Omnigent policy before they run.
 _NATIVE_SHELL_TOOLS = ("Bash", "PowerShell")
 # One text upload may fill at most this share of the context window before it
@@ -4901,6 +4908,8 @@ class ClaudeSDKExecutor(Executor):
             and not (self._prepared_cli is not None and self._prepared_cli.sandboxed)
         ):
             env["CLAUDE_CODE_USE_POWERSHELL_TOOL"] = "1"
+            for name, limit in _WORKSPACE_TOOL_OUTPUT_ENV.items():
+                env.setdefault(name, limit)
             base_tools.extend(_WORKSPACE_TOOLS)
         if self._prepared_cli is not None and self._prepared_cli.sandboxed:
             base_tools.append("Bash")
