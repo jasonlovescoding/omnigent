@@ -3501,6 +3501,8 @@ class _CodexAppServerSession:
         self._codex_home_dir = Path(
             tempfile.mkdtemp(prefix=CODEX_HOME_PREFIX, dir=str(codex_home_root))
         )
+        # Local usage tools find a session's Codex records through this line.
+        logger.info("Codex home: %s", self._codex_home_dir.name)
         home_stat = self._codex_home_dir.lstat()
         self._codex_home_identity = (home_stat.st_dev, home_stat.st_ino)
         os.chmod(self._codex_home_dir, 0o700)
