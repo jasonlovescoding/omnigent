@@ -9011,7 +9011,7 @@ async def test_workspace_agent_launches_with_native_tools_and_full_limits(tmp_pa
     assert options.max_turns is None
     assert options.effort == "max"
     assert options.thinking == {"type": "adaptive", "display": "summarized"}
-    assert options.env["CLAUDE_CODE_AUTO_COMPACT_WINDOW"] == "1000000"
+    assert options.env["CLAUDE_CODE_AUTO_COMPACT_WINDOW"] == "533000"
     assert options.env["BASH_MAX_OUTPUT_LENGTH"] == "12000"
     assert options.env["CLAUDE_CODE_FILE_READ_MAX_OUTPUT_TOKENS"] == "10000"
 

@@ -200,6 +200,10 @@ _WORKSPACE_MODELS = frozenset(
     }
 )
 _WORKSPACE_CONTEXT_WINDOW = 1_000_000
+# Long sessions compact here, well before the window is full. The CLI starts 33k
+# below the window it is given (20k output reserve plus a 13k margin).
+_WORKSPACE_AUTO_COMPACT_TOKENS = 500_000
+_CLI_AUTO_COMPACT_MARGIN = 33_000
 _WORKSPACE_MAX_OUTPUT_TOKENS = 128_000
 # A live session keeps every tool result until it compacts, so one large result
 # is paid for on each later call. The model can still page through the rest.
@@ -4991,7 +4995,9 @@ class ClaudeSDKExecutor(Executor):
             # (their default is "omitted").
             options_kwargs["thinking"] = {"type": "adaptive", "display": "summarized"}
         if workspace_profile and model in _WORKSPACE_MODELS:
-            env["CLAUDE_CODE_AUTO_COMPACT_WINDOW"] = str(_WORKSPACE_CONTEXT_WINDOW)
+            env["CLAUDE_CODE_AUTO_COMPACT_WINDOW"] = str(
+                _WORKSPACE_AUTO_COMPACT_TOKENS + _CLI_AUTO_COMPACT_MARGIN
+            )
             env["CLAUDE_CODE_MAX_OUTPUT_TOKENS"] = str(_WORKSPACE_MAX_OUTPUT_TOKENS)
             options_kwargs["max_turns"] = None
             options_kwargs.setdefault("effort", "max")
