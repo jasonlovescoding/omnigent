@@ -54,6 +54,7 @@ import {
 } from "@/components/BrowserPane/designTools/parseDesignRequest";
 import { SessionMessageLabel } from "@/components/blocks/SessionMessageCard";
 import {
+  endsInThought,
   BlockRenderer,
   FilePathAwareMessageResponse,
   rendersOnlyWorkedFold,
@@ -760,28 +761,10 @@ export function bubbleKey(bubble: Bubble): string {
 }
 
 /**
- * Playful labels the idle-but-busy indicator rotates through (one per
- * `ROTATE_MS`). Index 0 MUST stay "Working…": it's the label a fresh tick
- * (and every unit test) lands on.
+ * Labels the working indicator rotates through. One plain label, so it never
+ * reads as a second, differently worded chain of thought.
  */
-export const WORKING_MESSAGES = [
-  "Working…",
-  "Cooking…",
-  "Crunching…",
-  "Tinkering…",
-  "Pondering…",
-  "Brewing…",
-  "Noodling…",
-  "Wrangling…",
-  "Conjuring…",
-  "Assembling…",
-  "Percolating…",
-  "Untangling…",
-  "Scheming…",
-  "Finagling…",
-  "Whirring…",
-  "Puzzling…",
-] as const;
+export const WORKING_MESSAGES = ["Working…"] as const;
 
 /**
  * Busy only because background tasks outlive a FINISHED turn. While the turn
@@ -1036,11 +1019,19 @@ export const WorkingIndicatorRow = memo(function WorkingIndicatorRow({ show }: {
  * @param showsWorking - True when the session snapshot or local response
  *   state says the main session is still working.
  * @param bubbles - Rendered chat bubbles currently hydrated in the main session.
+ * @param needsAttention - The row has more to say than "Working…", e.g. what the turn is blocked on.
  * @returns True when the standalone working indicator should render.
  */
-export function shouldShowWorkingIndicator(showsWorking: boolean, bubbles: Bubble[]): boolean {
+export function shouldShowWorkingIndicator(
+  showsWorking: boolean,
+  bubbles: Bubble[],
+  needsAttention = false,
+): boolean {
   if (!showsWorking) return false;
-  return bubbles[bubbles.length - 1]?.kind !== "compaction_loading";
+  const last = bubbles[bubbles.length - 1];
+  if (last?.kind === "compaction_loading") return false;
+  // A streaming thought is its own live activity. A block or a pending stop still needs saying.
+  return needsAttention || last?.kind !== "assistant" || !endsInThought(last.items);
 }
 
 /**

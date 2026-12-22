@@ -1131,6 +1131,30 @@ describe("shouldShowWorkingIndicator", () => {
     ).toBe(false);
   });
 
+  it("yields to a live thought, unless the turn needs attention", () => {
+    const thinking = (items: RenderItem[]): Bubble[] => [
+      {
+        kind: "assistant",
+        responseId: "resp_live",
+        stableId: "resp_live",
+        lifecycle: "streaming",
+        error: null,
+        items,
+      },
+    ];
+    const thought: RenderItem = {
+      kind: "reasoning",
+      itemId: null,
+      text: "Checking.",
+      duration: undefined,
+    };
+    const reply: RenderItem = { kind: "text", itemId: null, text: "Done.", final: false };
+
+    expect(shouldShowWorkingIndicator(true, thinking([thought]))).toBe(false);
+    expect(shouldShowWorkingIndicator(true, thinking([thought]), true)).toBe(true);
+    expect(shouldShowWorkingIndicator(true, thinking([thought, reply]))).toBe(true);
+  });
+
   it("suppresses Working only when compaction is the LAST bubble", () => {
     // The compaction guard is trailing-bubble-only: a streaming assistant
     // after an earlier compaction spinner keeps Working lit.
@@ -1227,14 +1251,8 @@ describe("workingIndicatorLabel", () => {
     expect(workingIndicatorLabel(0)).toBe("Working…");
   });
 
-  it("rotates through the message pool by tick", () => {
-    expect(workingIndicatorLabel(1)).toBe(WORKING_MESSAGES[1]);
-    expect(workingIndicatorLabel(2)).toBe(WORKING_MESSAGES[2]);
-  });
-
-  it("wraps the rotation modulo the pool length", () => {
-    expect(workingIndicatorLabel(WORKING_MESSAGES.length)).toBe("Working…");
-    expect(workingIndicatorLabel(WORKING_MESSAGES.length + 1)).toBe(WORKING_MESSAGES[1]);
+  it("keeps one plain label at every tick", () => {
+    for (const tick of [1, 2, 7, 40]) expect(workingIndicatorLabel(tick)).toBe("Working…");
   });
 });
 

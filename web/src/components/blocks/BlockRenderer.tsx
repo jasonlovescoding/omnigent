@@ -446,6 +446,10 @@ function renderSequence(
       continue;
     }
 
+    // The reply right after a thought says it again, so a live turn shows only the
+    // reply. The thought stays in the turn's fold once the turn settles.
+    if (liveEdge && i !== reasoningStreamingIdx && isRestatedThought(items, i)) continue;
+
     const followsText = item.kind === "text" && previousRenderedItemWasText;
     const isTextStreaming = liveEdge && i === lastIdx && item.kind === "text";
     rendered.push(
@@ -921,6 +925,20 @@ function findStreamingRunStart(items: RenderItem[]): number {
   if (i < 0 || !isToolItem(items[i]!)) return -1;
   while (i > 0 && isToolItem(items[i - 1]!)) i -= 1;
   return i;
+}
+
+/** A thought with nothing to show, or whose next step is visible assistant text. */
+function isRestatedThought(items: RenderItem[], index: number): boolean {
+  const item = items[index]!;
+  if (item.kind !== "reasoning") return false;
+  if (item.text.trim() === "") return true;
+  const next = items.slice(index + 1).find((later) => later.kind !== "reasoning");
+  return next?.kind === "text" && next.text.trim() !== "";
+}
+
+/** Whether a live bubble's newest work is a thought, which shows its own activity. */
+export function endsInThought(items: RenderItem[]): boolean {
+  return items[lastWorkIndex(items)]?.kind === "reasoning";
 }
 
 /** The live edge: a sub-agent notice landing after it doesn't end it. */

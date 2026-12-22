@@ -155,7 +155,7 @@ export const ReasoningTrigger = memo(
       return (
         <div
           className={cn(
-            "flex w-full items-center gap-1.5 py-0.5 text-left text-muted-foreground text-sm",
+            "flex w-full items-center gap-1.5 py-0.5 text-left text-muted-foreground text-ui",
             className,
           )}
         >
@@ -167,7 +167,7 @@ export const ReasoningTrigger = memo(
     return (
       <CollapsibleTrigger
         className={cn(
-          "flex w-full cursor-pointer items-center gap-1.5 py-0.5 text-left text-muted-foreground text-sm transition-colors hover:text-foreground",
+          "flex w-full cursor-pointer items-center gap-1.5 py-0.5 text-left text-muted-foreground text-ui transition-colors hover:text-foreground",
           className,
         )}
         {...props}

@@ -4986,6 +4986,8 @@ class ClaudeSDKExecutor(Executor):
             env["CLAUDE_CODE_MAX_OUTPUT_TOKENS"] = str(_WORKSPACE_MAX_OUTPUT_TOKENS)
             options_kwargs["max_turns"] = None
             options_kwargs.setdefault("effort", "max")
+            # These models omit thinking text by default, leaving an empty thought in chat.
+            options_kwargs.setdefault("thinking", {"type": "adaptive", "display": "summarized"})
         options = sdk.ClaudeAgentOptions(**options_kwargs)
         built_options.append(options)
         if self._cli_path:

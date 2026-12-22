@@ -48,7 +48,7 @@ export function ReasoningView({ text, isStreaming, duration }: ReasoningViewProp
   const getThinkingMessage = preview
     ? () => (
         <span>
-          <strong className="font-semibold">Thinking:</strong> {preview}
+          <span className="font-medium text-foreground">Thinking:</span> {preview}
         </span>
       )
     : undefined;

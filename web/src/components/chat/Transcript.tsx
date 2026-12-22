@@ -491,8 +491,10 @@ function TranscriptImpl({
     return () => window.removeEventListener("keydown", handler);
   }, [nav, registryMessageSteps]);
 
+  const needsAttention = useChatStore((s) => s.blockedOn !== null || s.stopRequested);
   const showWorkingIndicator =
-    !sandboxFailed && shouldShowWorkingIndicator(display.showsWorking, display.bubbles);
+    !sandboxFailed &&
+    shouldShowWorkingIndicator(display.showsWorking, display.bubbles, needsAttention);
   const hasPinnedBanner = display.hasTasks;
   return (
     <TaskMarkersProvider value={taskMarkers}>

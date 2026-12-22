@@ -8992,6 +8992,25 @@ async def test_workspace_agent_replay_leaves_half_the_window_free(
     assert build_prompt.call_args.kwargs["history_token_budget"] == expected_window // 2
 
 
+async def test_workspace_agent_launches_with_native_tools_and_full_limits(tmp_path) -> None:
+    from omnigent.inner.claude_sdk_executor import ClaudeSDKExecutor
+
+    fake_sdk = _make_recovery_fake_sdk()
+    executor = ClaudeSDKExecutor(
+        model="claude-opus-5-6", agent_name="superagent", cwd=str(tmp_path)
+    )
+    with patch("omnigent.inner.claude_sdk_executor._ensure_sdk", return_value=fake_sdk):
+        async for _ in executor.run_turn([{"role": "user", "content": "hi"}], [], ""):
+            pass
+
+    options = fake_sdk.created_clients[0].options
+    assert {"Read", "Edit", "PowerShell"} <= set(options.tools)
+    assert options.max_turns is None
+    assert options.effort == "max"
+    assert options.thinking == {"type": "adaptive", "display": "summarized"}
+    assert options.env["CLAUDE_CODE_AUTO_COMPACT_WINDOW"] == "1000000"
+
+
 @pytest.mark.asyncio
 async def test_unpinned_databricks_session_replays_within_its_default_models_window() -> None:
     from omnigent.inner.claude_sdk_executor import ClaudeSDKExecutor

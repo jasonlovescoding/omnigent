@@ -390,6 +390,46 @@ describe("BlockRenderer dispatch", () => {
     expect(screen.queryByText(/Thought for \d/)).toBeNull();
   });
 
+  it("shows a live thought once: its reply replaces it, a tool call does not", () => {
+    const thought: RenderItem = {
+      kind: "reasoning",
+      itemId: null,
+      text: "The build passed. Preview next.",
+      duration: undefined,
+    };
+    const reply: RenderItem = { kind: "text", itemId: "t1", text: "Build passed.", final: false };
+    const view = (items: RenderItem[]) => (
+      <BlockRenderer items={items} sessionStatus="running" isLastAssistant showsWorking />
+    );
+
+    const { rerender } = render(view([thought]));
+    expect(screen.getByText("Thinking...")).toBeInTheDocument();
+
+    rerender(view([thought, reply]));
+    expect(screen.getByText("Build passed.")).toBeInTheDocument();
+    expect(screen.queryByText(/Thinking/)).toBeNull();
+
+    const tool: RenderItem = {
+      kind: "tool",
+      itemId: "fc_1",
+      execution: {
+        name: "read_file",
+        arguments: {},
+        argsSummary: "",
+        callId: "call_1",
+        agentName: "test",
+        executedBy: "server",
+        output: "ok",
+      },
+      output: "ok",
+      state: "output-available",
+      startedAt: null,
+      duration: undefined,
+    };
+    rerender(view([thought, tool]));
+    expect(screen.getByRole("button", { name: /^Thinking: The build passed/ })).toBeInTheDocument();
+  });
+
   it("keeps an earlier turn settled while the next turn reasons", () => {
     const settledItems: RenderItem[] = [
       { kind: "reasoning", itemId: "settled-reasoning", text: "finished", duration: undefined },
@@ -406,7 +446,8 @@ describe("BlockRenderer dispatch", () => {
       </>,
     );
 
-    expect(screen.getByRole("button", { name: "Thinking: finished" })).toBeInTheDocument();
+    expect(screen.getByText("First answer")).toBeInTheDocument();
+    expect(screen.queryByText(/finished/)).toBeNull();
     expect(screen.getAllByText("Thinking...")).toHaveLength(1);
   });
 

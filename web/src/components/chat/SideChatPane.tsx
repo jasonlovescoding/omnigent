@@ -365,7 +365,9 @@ export function SideChatPane({
     isLoading: sessionLoading,
     error: sessionError,
   } = useSession(pending ? null : childId);
-  const { session: draftSource } = useSession(pending ? (draftParentId ?? selectionParentId ?? null) : null);
+  const { session: draftSource } = useSession(
+    pending ? (draftParentId ?? selectionParentId ?? null) : null,
+  );
   const readOnly =
     restoredReadOnly ||
     (session?.labels?.["omnigent.closed"] === "true" &&
@@ -572,6 +574,7 @@ export function SideChatPane({
     shouldShowWorkingIndicator(
       (launchInFlight ? computeIsWorking(sessionStatus) : showsWorking) || showsBackgroundTasks,
       bubbles,
+      state.blockedOn !== null || state.stopRequested,
     );
   // Native interruption needs an observed turn; local streaming can start before one exists.
   const interruptReady =
