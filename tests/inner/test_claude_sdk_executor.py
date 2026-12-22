@@ -6324,7 +6324,10 @@ async def test_sandboxed_sdk_exposes_bash_for_skill_expansion(
             ["mcp__omnigent__sys_ping"] if permission_mode in ("auto", "bypassPermissions") else []
         )
         assert captured_options["allowed_tools"] == expected_allowed
-        assert any(m.matcher == "Bash" for m in captured_options["hooks"]["PreToolUse"])
+        assert any(
+            m.matcher and re.search(m.matcher, "Bash")
+            for m in captured_options["hooks"]["PreToolUse"]
+        )
         assert isinstance(events[-1], TurnComplete)
     finally:
         await executor.close()
