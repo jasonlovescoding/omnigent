@@ -16,7 +16,7 @@ def requested(messages):
 async def compact(session):
     """The RPC only acknowledges submission. Require both native completion events."""
     thread = session.thread_id
-    if not thread or session.active_turn_id or getattr(session, '_local_chat', None):
+    if not thread or session.active_turn_id:
         raise RuntimeError('需要已加载且空闲的 Codex 线程，当前未压缩。')
     while not session._events.empty():
         previous = session._events.get_nowait()
@@ -59,7 +59,7 @@ async def start_or_resume(session, params):
     from pathlib import Path
     async def fresh():
         return await session._request('thread/start', params), True
-    if '--conversation-id' not in sys.argv or not session._codex_home_dir or getattr(session, '_local_chat', None):
+    if '--conversation-id' not in sys.argv or not session._codex_home_dir:
         return await fresh()
     sid = sys.argv[sys.argv.index('--conversation-id')+1].replace('-', '')
     if not re.fullmatch('[a-f0-9]{32}', sid):

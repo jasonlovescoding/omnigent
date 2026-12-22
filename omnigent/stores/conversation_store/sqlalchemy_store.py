@@ -40,6 +40,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import QueryableAttribute, Session, load_only
 from sqlalchemy.orm.attributes import flag_modified
 
+from omnigent.inner.composer_settings import inherit_composer_settings
 from omnigent._wrapper_labels import UI_MODE_LABEL_KEY, WRAPPER_LABEL_KEY
 from omnigent.db.account_authority import AccountAuthority, require_active_account
 from omnigent.db.compression import encode as compress_text
@@ -1873,6 +1874,8 @@ class SqlAlchemyConversationStore(ConversationStore):
             except OmnigentError:
                 self._discard_unbound_conversation(new_id)
                 raise
+            if parent_conversation_id is not None:
+                inherit_composer_settings(parent_conversation_id, new_id, permission_only=True)
             return _to_conversation(row, meta, creation_labels)
         except IntegrityError as exc:
             # Translate a caller-supplied-id PK collision into a clean exception
@@ -8433,7 +8436,7 @@ class SqlAlchemyConversationStore(ConversationStore):
             the source conversation has that ``response_id``, if
             *before_item_id* names no source item, or if both are set.
         """
-        return self._fork_conversation_with_id(
+        fork = self._fork_conversation_with_id(
             conversation_id or generate_conversation_id(),
             source_conversation_id,
             title=title,
@@ -8465,6 +8468,8 @@ class SqlAlchemyConversationStore(ConversationStore):
             created_by=created_by,
             side_chat_parent_id=side_chat_parent_id,
         )
+        inherit_composer_settings(source_conversation_id, fork.id)
+        return fork
 
     def _fork_conversation_with_id(
         self,

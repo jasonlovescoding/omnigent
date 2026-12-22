@@ -5,6 +5,7 @@ import {
   discardNestedSessionDraft,
   nestedSessionSidebarKey,
 } from "@/lib/nestedSessionDrafts";
+import { TokenUsage } from "./TokenUsage";
 import {
   EVERY_SESSION_FAMILY_COLLAPSED,
   heldFolderRows,
@@ -2021,6 +2022,13 @@ function SidebarImpl({
                   )}
                 </Link>
               </Button>
+              <TokenUsage
+                className={cn(
+                  SIDEBAR_ROW,
+                  "w-full justify-start border-0 font-normal mobile-touch-target",
+                  SIDEBAR_HOVER_HIGHLIGHT,
+                )}
+              />
               <SpaceSidebarNav active={isSpacePage} onNavigate={onNavClick} />
               {canvasEnabled && (
                 <PrimaryNavLink

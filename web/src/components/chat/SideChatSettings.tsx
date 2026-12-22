@@ -159,7 +159,7 @@ export function SideChatSettings({
   const local =
     location.origin === "http://127.0.0.1:6767" &&
     (session.harness === "codex" ||
-      (session.harness === "claude-sdk" && session.agentName === "superagent" && !draft)) &&
+      (session.harness === "claude-sdk" && session.agentName === "superagent")) &&
     !nativeSession &&
     (session.permissionLevel ?? 4) >= 4;
   if (
@@ -195,6 +195,10 @@ export function SideChatSettings({
         model={draft?.settings?.modelOverride ?? session.modelOverride ?? undefined}
         effort={effort}
         save={save}
+        refresh={() => {
+          void queryClient.invalidateQueries({ queryKey: ["session", session.id] });
+          void queryClient.invalidateQueries({ queryKey: ["side-local", session.id] });
+        }}
       />
     );
   const configContent = (

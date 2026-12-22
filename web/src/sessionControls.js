@@ -13,6 +13,8 @@ import {
   deepseekEfforts,
   isDeepSeek,
   vendorOf,
+  claudeDefaultEffort,
+  switchModelFamily,
 } from "./lib/localChoices";
 
 /* Local-only controls: this file never runs in an embed, so it calls fetch directly. */
@@ -26,48 +28,24 @@ import {
   // Text-only sessions created before Claude ran in place. They have no compaction.
   const maxName = "max-text-sonnet-192";
   let switching = false;
-  async function readSession(id) {
-    const res = await fetch(`/v1/sessions/${id}?include_items=false`, { cache: "no-store" });
-    if (!res.ok) throw Error("读取会话失败");
-    return res.json();
-  }
   // Changes the harness of an idle session in place. The page reloads so every
   // view picks up the new harness.
-  async function switchHarness(id, target) {
+  async function switchHarness(id, target, done = () => location.reload()) {
     if (switching) return;
     switching = true;
     try {
-      const before = await readSession(id);
-      if (before.status !== "idle") throw Error("请等当前回合结束后再切换。");
-      const billing = routes[target] ? "，按 API 用量从你的余额扣费" : "";
-      const images = target === "deepseek-v4-pro" ? "\n它看不到图片，图片会被替换成占位文字。" : "";
-      if (
-        !confirm(
-          `切换到 ${modelName(target)}？\n会话和工作区不变，下一条消息起由它回答。此前的对话、图片和工具结果会发送给 ${vendorOf(target)}${billing}。${images}\n页面会刷新，请先保存未发送的草稿。`,
-        )
-      )
-        return;
-      const res = await fetch("http://127.0.0.1:18769/switch", {
-        method: "POST",
-        headers: { "Content-Type": "text/plain" },
-        body: JSON.stringify({
-          sid: id,
-          target,
-          expected: [before.harness, before.model_override ?? null],
-        }),
-        signal: AbortSignal.timeout(15000),
-      });
-      const result = await res.json();
-      if (!res.ok) throw Error(result.error);
-      const after = await readSession(id);
-      if (after.harness !== result.harness || (after.model_override ?? null) !== result.model)
-        throw Error("保存结果未确认，请刷新核对。");
-      location.reload();
+      if (!confirm(switchNotice(target))) return;
+      await switchModelFamily(id, { model: target });
+      done();
     } catch (err) {
       alert(`未切换。${err.message}`);
     } finally {
       switching = false;
     }
+  }
+  function switchNotice(target, reloads = true) {
+    const billing = routes[target] ? "，按 API 用量从你的余额扣费" : "";
+    return `切换到 ${modelName(target)}？\n会话和工作区不变，下一条消息起由它回答。此前的对话、图片和工具结果会发送给 ${vendorOf(target)}${billing}。${reloads ? "\n页面会刷新，请先保存未发送的草稿。" : ""}`;
   }
 
   const brief =
@@ -326,10 +304,6 @@ import {
         : landing()
           ? "draft"
           : location.pathname.match(/^\/c\/([0-9a-f]{32})(?:\/|$)/)?.[1];
-    const fmt = (n) => Number(n).toLocaleString("zh-CN");
-    const compact = (n) =>
-      new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 2 }).format(n);
-    const date = (t) => new Date(t).toLocaleString("zh-CN", { hour12: false });
     const esc = (x) =>
       String(x ?? "").replace(
         /[&<>"']/g,
@@ -441,36 +415,6 @@ import {
           if (b.textContent !== labels.summary) b.textContent = labels.summary;
         }
       }
-      const inbox = document.querySelector('a[data-testid="inbox-button"]');
-      if (inbox) {
-        const b = button(
-          "budget",
-          (el) => inbox.after(el),
-          "",
-          '<svg class="lucide ui-icon text-muted-foreground" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3v16a2 2 0 0 0 2 2h16M8 15v-4m5 4V5m5 10V8"/></svg><span>用量与额度</span><span class="ml-auto text-muted-foreground tabular-nums" style="font-size:12px"></span>',
-        );
-        if (inbox.nextElementSibling !== b) inbox.after(b);
-        b.removeAttribute("style");
-        b.className = inbox.className;
-        b.dataset.slot = "button";
-        b.dataset.variant = "ghost";
-        b.dataset.size = "default";
-        b.title = "用量与额度";
-        b.setAttribute("aria-label", b.title);
-        b.setAttribute("aria-expanded", String(panel === "budget"));
-        const w = inbox.getBoundingClientRect().width;
-        b.children[1].hidden = w < 110;
-        b.children[2].hidden = w < 208 || !labels.week?.endsWith("%");
-        b.children[2].textContent = "周余 " + labels.week;
-        b.onclick = (ev) => {
-          ev.preventDefault();
-          ev.stopPropagation();
-          if (session !== sid()) return;
-          anchor = b;
-          panel = panel === "budget" ? "" : "budget";
-          draw();
-        };
-      }
     }
     function clear() {
       const v = find("composer-agent-model-value");
@@ -551,12 +495,12 @@ import {
           ? meta.model_override || meta.llm_model
           : meta.model_override || d.configured || d.model,
         eff = isClaude()
-          ? meta.reasoning_effort || "max"
+          ? meta.reasoning_effort || claudeDefaultEffort
           : routes[m] && meta.reasoning_effort === "xhigh"
             ? "max"
             : d.prefs?.extended?.[m] || meta.reasoning_effort,
         actual = d.model;
-      const def = routes[m] ? routes[m].default : d.defaults?.[m] || d.default;
+      const def = routes[m] ? routes[m].default : d.default || d.defaults?.[m];
       const levels = isClaude()
         ? isDeepSeek(m)
           ? deepseekEfforts
@@ -564,41 +508,8 @@ import {
         : routes[m]
           ? ["low", "high", "max"]
           : d.models?.[m] || [];
-      const mode =
-        slot?.sa192.pending && !d.prefs?.mode
-          ? null
-          : d.prefs?.mode || (landing() || d.prefs ? unset() : null);
+      const mode = d.prefs?.mode || (landing() || d.prefs ? unset() : null);
       const preference = modes[mode] || legacy[mode] || "权限待确认";
-      const now = Date.now();
-      const fresh = (t) => now >= t && now - t < 300000;
-      const windows =
-        d.codex_windows ||
-        (d.week == null
-          ? {}
-          : {
-              primary: { minutes: 10080, used: 100 - d.week, reset: d.reset, stamp: d.stamp },
-            });
-      const status = (w) =>
-        w === null
-          ? "未提供"
-          : !w
-            ? "未知"
-            : !Number.isInteger(w.minutes) ||
-                w.minutes <= 0 ||
-                !Number.isInteger(w.reset) ||
-                !Number.isFinite(w.used) ||
-                w.used < 0 ||
-                w.used > 100 ||
-                !Number.isFinite(Date.parse(w.stamp))
-              ? "异常"
-              : fresh(Date.parse(w.stamp)) && w.reset * 1000 > now
-                ? "有效"
-                : "过期";
-      const weekly = Object.values(windows).find((w) => w?.minutes === 10080);
-      const remaining = status(weekly) === "有效" ? 100 - weekly.used : null;
-      const week = remaining == null ? status(weekly) : `${remaining}%`;
-      const measured = Object.keys(d.tokens || {}).length > 0;
-      const count = Object.values(d.tokens || {}).reduce((a, b) => a + b, 0);
       const perm =
         {
           "danger-full-access": "Full Access",
@@ -606,13 +517,9 @@ import {
           "read-only": "Read Only",
         }[d.sandbox] || "权限待确认";
       labels = {
-        tokens: measured ? compact(count) + " tokens" : "Token 待更新",
-        week,
         model: modelName(m),
         effort: cap(eff || def || "") === "未知" ? "默认强度" : cap(eff || def),
-        permission:
-          slot?.sa192.pending && !mode ? "选择权限" : mode === "default" ? "Bypass" : preference,
-        budget: `Codex 周余 ${week}`,
+        permission: mode === "default" ? "Bypass" : preference,
       };
       labels.summary = `${labels.model} · ${labels.effort}`;
       if (landing()) labels.permission = modes[mode];
@@ -623,7 +530,7 @@ import {
         if (pop.matches(":popover-open")) pop.hidePopover();
         return;
       }
-      let html = `<div class="line"><h4>${{ model: "模型与推理强度", permission: "执行权限", budget: "用量与额度" }[panel]}</h4><button type="button" data-panel="" aria-label="关闭">×</button></div>`;
+      let html = `<div class="line"><h4>${{ model: "模型与推理强度", permission: "执行权限" }[panel]}</h4><button type="button" data-panel="" aria-label="关闭">×</button></div>`;
       if (slot?.sa192.pending)
         html += "<small>侧聊草稿 · 用量和最近回合来自主聊，选择仅用于此草稿。</small>";
       if (panel === "model") {
@@ -654,35 +561,21 @@ import {
         };
         const withCurrent = (names, mine) =>
           mine && m && !names.includes(m) ? [m, ...names] : names;
-        // A side-chat draft inherits the parent harness, so it only offers GPT models.
-        if (!slot?.sa192.pending)
-          group(
-            "Claude",
-            "Max 订阅 · 1M 上下文",
-            withCurrent(claudeModels, isClaude() && !isDeepSeek(m)),
-          );
+        group(
+          "Claude",
+          "Max 订阅 · 1M 上下文",
+          withCurrent(claudeModels, isClaude() && !isDeepSeek(m)),
+        );
         const front = Array.isArray(d.front_models)
           ? d.front_models
           : ["gpt-6.3-astra", "gpt-6.2-sol"].filter((name) => Object.hasOwn(d.models || {}, name));
-        group("OpenAI", "Codex 订阅 · 872K 上下文", withCurrent(front, !isClaude() && !routes[m]));
+        group("OpenAI", "Codex 订阅 · 872K 上下文", withCurrent(front, !isClaude()));
         const yuan = /CNY ([\d.]+)/.exec(d.balance || "")?.[1];
-        if (!slot?.sa192.pending && (d.providers?.["deepseek-flash"] || isDeepSeek(m)))
+        if (d.providers?.["deepseek-flash"] || isDeepSeek(m))
           group(
             "DeepSeek",
             `按量计费 · 1M 上下文${yuan ? " · 余 ¥" + esc(yuan) : ""}`,
             withCurrent(deepseekModels, isDeepSeek(m)),
-          );
-        const paid = [["codex-glm-5.3-flash", "zai-org/GLM-5.3-Flash"]].filter(
-          ([, key]) => d.providers?.[key] && d.sf === "已列出",
-        );
-        if (!isClaude())
-          group(
-            "其他",
-            "按 API 用量计费",
-            withCurrent(
-              paid.map(([alias]) => alias),
-              !!routes[m],
-            ),
           );
       } else if (panel === "permission") {
         const about = isClaude() ? claudeDesc : desc;
@@ -705,37 +598,6 @@ import {
               `<button`,
               `<button title="${about[v]}" aria-description="${about[v]}"`,
             );
-      } else {
-        const item = (k, v, cls = "") =>
-          `<div class="metric ${cls}"><span>${esc(k)}</span><strong class="${["未知", "缺测", "过期", "未提供"].includes(v) ? "dim" : ""}">${esc(v)}</strong></div>`;
-        html += `<style>.metric{display:flex;align-items:baseline;justify-content:space-between;gap:12px;padding:5px 0;font-variant-numeric:tabular-nums}.metric strong{text-align:right;font-weight:500}.dim,.metric .dim{opacity:.58;font-weight:400}.major strong{font-size:20px;font-weight:600}.group{margin:16px 0 2px;padding-top:12px;border-top:1px solid #8883;font-weight:600}.hint{font-size:12px;opacity:.65;line-height:1.65}</style><div class="group">账户额度</div>${item("Codex · 周剩余", week, "major")}`;
-        if (remaining != null) html += `<progress max="100" value="${remaining}"></progress>`;
-        if (weekly?.stamp)
-          html += `<div class="hint">${esc(date(weekly.stamp))} 记录 · 5 分钟有效<br>${esc(date(weekly.reset * 1000))} 重置</div>`;
-        for (const w of Object.values(windows))
-          if (w !== weekly)
-            html += item(
-              w?.minutes ? `Codex · ${w.minutes} 分钟` : "Codex · 其他窗口",
-              status(w) === "有效" ? `${100 - w.used}%` : status(w),
-            );
-        if (!Object.hasOwn(windows, "secondary")) html += item("Codex · 其他窗口", "未知");
-        html +=
-          item("Claude Max", "缺测") +
-          item("DeepSeek", d.balance ?? "缺测") +
-          `<div class="hint">${esc(d.checked || "")} 缓存 · ${d.balance_at ? (fresh(d.balance_at * 1000) ? "有效" : "过期") : "时效未知"}</div>` +
-          item("硅基流动", "缺测") +
-          `<div class="group">当前主会话消耗</div>` +
-          item("Token 合计", measured ? fmt(count) : "缺测", "major");
-        for (const [name, n] of Object.entries(d.tokens || {})) {
-          html += item(modelName(name), fmt(n));
-          const a = d.details?.[name];
-          if (a)
-            html +=
-              item("输入", fmt(a.input_tokens)) +
-              item("其中缓存", fmt(a.cached_input_tokens), "dim") +
-              item("输出", fmt(a.output_tokens));
-        }
-        html += '<div class="hint">余额不代表费用，实际扣款未知。</div>';
       }
       if (pop._html !== html) {
         pop.innerHTML = html;
@@ -748,7 +610,7 @@ import {
       }
       const r = anchor.getBoundingClientRect();
       const down = r.top < innerHeight / 2;
-      const w = Math.min(panel === "budget" ? 370 : 324, innerWidth - 20);
+      const w = Math.min(324, innerWidth - 20);
       pop.style.setProperty(
         "--sa-bg",
         document.documentElement.classList.contains("dark") ? "#232428" : "#fff",
@@ -764,13 +626,6 @@ import {
         bottom: down ? "auto" : innerHeight - r.top + 6 + "px",
         maxHeight: Math.max(90, (down ? innerHeight - r.bottom : r.top) - 18) + "px",
       });
-      if (panel === "budget")
-        Object.assign(pop.style, {
-          top: "max(10px, calc(50dvh - 310px))",
-          bottom: "auto",
-          maxHeight: "calc(100dvh - 20px)",
-          left: Math.min(r.right + 10, innerWidth - w - 10) + "px",
-        });
       if (!pop.matches(":popover-open")) pop.showPopover();
     }
     async function api(id, fields) {
@@ -796,22 +651,20 @@ import {
         : meta.model_override || data.configured || data.model;
       if (
         id !== "draft" &&
-        !slot &&
+        !slot?.sa192.pending &&
         field === "model_override" &&
         (harnessOf(value) !== meta.harness || vendorOf(value) !== vendorOf(model))
       ) {
         panel = "";
         draw();
-        await switchHarness(id, value);
+        await switchHarness(id, value, slot ? slot.sa192.refresh : undefined);
         return;
       }
       if (
         field === "model_override" &&
-        routes[value] &&
-        value !== model &&
-        !confirm(
-          `切换到 ${routes[value].name}？\n会话历史、项目指令和工具结果将发送至 ${routes[value].vendor}，并按 API 用量计费。`,
-        )
+        vendorOf(value) !== vendorOf(model) &&
+        (slot || routes[value]) &&
+        !confirm(switchNotice(value, false))
       )
         return;
       if (field === "reasoning_effort" && routes[model] && !isClaude() && value === "max")
@@ -962,12 +815,16 @@ ${(isClaude() ? claudeDesc : desc)[value]}。
         session = x.id;
         data = { ...x.d };
         meta = {
-          harness: x.harness ?? "codex",
+          harness: x.pending && x.model ? harnessOf(x.model) : (x.harness ?? "codex"),
           model_override: x.model,
           reasoning_effort: x.effort,
         };
         if (x.pending)
-          data.prefs = { mode: x.draft?.localMode, extended: { [x.model]: x.draft?.localEffort } };
+          // The side chat starts with its parent's permission unless one is picked here.
+          data.prefs = {
+            mode: x.draft?.localMode ?? x.d.prefs?.mode,
+            extended: { [x.model]: x.draft?.localEffort },
+          };
         if (!host?.isConnected) mount(slot);
         draw();
         return;

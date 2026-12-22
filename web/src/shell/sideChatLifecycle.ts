@@ -1,4 +1,4 @@
-import { applyLocalChoices } from "@/lib/localChoices";
+import { applyLocalChoices, harnessOf, isDeepSeek, switchModelFamily } from "@/lib/localChoices";
 // Starting and closing side chats from the workspace rail. A side chat opens as an
 // empty draft tab; its first message creates the child conversation.
 
@@ -61,14 +61,23 @@ export function startSideChat({
       });
   }
   const requested = useChatStore.getState().sideChatComposers[draftKey]?.settings;
+  // The fork runs the parent's harness, so another model family is applied after it.
+  const model = requested?.modelOverride;
+  const moves =
+    model != null &&
+    (harness === "codex" || harness === "claude-sdk") &&
+    (harnessOf(model) !== harness || isDeepSeek(model));
   return createSideChat(
     conversationId,
-    useChatStore.getState().sideChatComposers[draftKey]?.settings,
+    moves ? { ...requested, modelOverride: undefined, reasoningEffort: undefined } : requested,
   ).then(
     async ({ childSessionId }) => {
-      if (requested?.localMode || requested?.localEffort) {
+      if (moves || requested?.localMode || requested?.localEffort) {
         try {
-          await applyLocalChoices(childSessionId, requested);
+          if (moves)
+            await switchModelFamily(childSessionId, { model, effort: requested?.reasoningEffort });
+          if (requested?.localMode || requested?.localEffort)
+            await applyLocalChoices(childSessionId, requested);
         } catch (err) {
           toast.error("侧聊设置未保存，未发送消息，草稿已保留");
           await stopSession(childSessionId).catch(() => toast.error("未能关闭空侧聊"));

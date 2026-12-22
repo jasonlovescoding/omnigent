@@ -12,6 +12,7 @@ export function LocalSideChoices({
   model,
   effort,
   save,
+  refresh,
 }: {
   id: string;
   harness?: string;
@@ -21,6 +22,8 @@ export function LocalSideChoices({
   model?: string;
   effort?: string | null;
   save: (settings: Settings) => void;
+  /** Re-read the side chat after its model family changed outside React. */
+  refresh: () => void;
 }) {
   const { data, isError, refetch } = useQuery({
     queryKey: ["side-local", id],
@@ -35,7 +38,7 @@ export function LocalSideChoices({
         {isError ? "设置读取失败 · 重试" : "读取设置…"}
       </button>
     );
-  const controls = { id, harness, draft, pending, disabled, model, effort, save, d: data };
+  const controls = { id, harness, draft, pending, disabled, model, effort, save, refresh, d: data };
   return (
     <div
       className="flex min-w-0 items-center gap-1"

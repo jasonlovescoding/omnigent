@@ -7,21 +7,14 @@ export const cap = (x: string) =>
   x === "xhigh" ? "xHigh" : x ? x[0].toUpperCase() + x.slice(1) : "未知";
 /** Models billed per use by another vendor. DeepSeek runs through the Claude harness. */
 export const routes: Record<string, { vendor: string; name: string; default?: string }> = {
-  "deepseek-flash": { vendor: "DeepSeek", name: "DeepSeek V4.1 Flash", default: "max" },
-  "deepseek-v4-pro": { vendor: "DeepSeek", name: "DeepSeek V4 Pro", default: "max" },
-  "codex-deepseek-flash": { vendor: "DeepSeek", name: "DeepSeek V4.1 Flash", default: "high" },
-  "codex-deepseek-v4-pro": { vendor: "DeepSeek", name: "DeepSeek V4 Pro", default: "high" },
-  "codex-glm-5.3-flash": { vendor: "SiliconFlow", name: "GLM-5.3-Flash" },
+  "deepseek-flash": { vendor: "DeepSeek", name: "DeepSeek V4.1 Flash", default: "high" },
 };
-/** Newest Claude of each family. All run in the current session with a 1M window. */
-export const claudeModels = [
-  "claude-opus-5-6",
-  "claude-sonnet-5-6",
-  "claude-fable-5-2",
-  "claude-haiku-5-5",
-];
+/** Offered in every composer. Older and smaller models stay reachable for factory work. */
+export const claudeModels = ["claude-opus-5-6", "claude-fable-5-2"];
+/** What Claude uses until the user picks a level. GPT's default comes from its own config. */
+export const claudeDefaultEffort = "high";
 export const claudeEfforts = ["low", "medium", "high", "xhigh", "max"];
-export const deepseekModels = ["deepseek-flash", "deepseek-v4-pro"];
+export const deepseekModels = ["deepseek-flash"];
 export const deepseekEfforts = ["low", "high", "max"];
 export const isDeepSeek = (model?: string | null) => !!model?.startsWith("deepseek-");
 export const harnessOf = (model?: string | null) =>
@@ -94,4 +87,35 @@ export async function applyLocalChoices(id: string, s: SideChatModelSettings) {
   }
   if (s.localMode) await write("mode", s.localMode);
   if (s.localEffort !== undefined) await write("extended", s.localEffort);
+}
+
+interface SwitchTarget {
+  model: string;
+  effort?: string | null;
+}
+/** Moves an idle conversation to another model family in place, then reads it back. */
+export async function switchModelFamily(id: string, { model, effort }: SwitchTarget) {
+  const read = async () => {
+    const res = await fetch(`/v1/sessions/${id}?include_items=false`, { cache: "no-store" });
+    if (!res.ok) throw Error("读取会话失败");
+    return res.json();
+  };
+  const before = await read();
+  if (before.status !== "idle") throw Error("请等当前回合结束后再切换。");
+  const res = await fetch("http://127.0.0.1:18769/switch", {
+    method: "POST",
+    headers: { "Content-Type": "text/plain" },
+    body: JSON.stringify({
+      sid: id,
+      target: model,
+      expected: [before.harness, before.model_override ?? null],
+      ...(effort && harnessOf(model) === "claude-sdk" ? { effort } : {}),
+    }),
+    signal: AbortSignal.timeout(15000),
+  });
+  const result = await res.json();
+  if (!res.ok) throw Error(result.error);
+  const after = await read();
+  if (after.harness !== result.harness || (after.model_override ?? null) !== result.model)
+    throw Error("保存结果未确认，请刷新核对。");
 }

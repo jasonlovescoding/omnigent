@@ -118,3 +118,29 @@ def claude_permission_mode(fallback, arguments=None, folder=None):
     if mode not in CLAUDE_PERMISSION_MODES:
         raise ValueError(f"Unknown permission choice {mode!r}")
     return CLAUDE_PERMISSION_MODES[mode]
+
+
+def inherit_composer_settings(source, child, *, permission_only=False, folder=None):
+    """Give a conversation started from *source* the same local choices.
+
+    Without this a side chat or sub-agent of a restricted session would fall back
+    to the default permission, which is looser. A choice already made for *child*
+    is kept.
+    """
+    import json
+    import re
+    from pathlib import Path
+
+    names = [str(value).replace("-", "") for value in (source, child)]
+    if not all(re.fullmatch("[a-f0-9]{32}", name) for name in names):
+        return
+    folder = folder or Path.home() / ".omnigent" / "composer-settings"
+    origin, target = (folder / (name + ".json") for name in names)
+    if not origin.exists() or target.exists():
+        return
+    prefs = json.loads(origin.read_text(encoding="utf8"))
+    if permission_only:
+        prefs = {key: prefs[key] for key in ("mode",) if key in prefs}
+    if prefs:
+        with target.open("x", encoding="utf8") as stream:
+            json.dump(prefs, stream)

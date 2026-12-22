@@ -207,6 +207,7 @@ _WORKSPACE_CONTEXT_WINDOW = 1_000_000
 _WORKSPACE_AUTO_COMPACT_TOKENS = 500_000
 _CLI_AUTO_COMPACT_MARGIN = 33_000
 _WORKSPACE_MAX_OUTPUT_TOKENS = 128_000
+_WORKSPACE_DEFAULT_EFFORT = "high"
 # A live session keeps every tool result until it compacts, so one large result
 # is paid for on each later call. The model can still page through the rest.
 _WORKSPACE_TOOL_OUTPUT_ENV = {
@@ -5028,7 +5029,7 @@ class ClaudeSDKExecutor(Executor):
             )
             env["CLAUDE_CODE_MAX_OUTPUT_TOKENS"] = str(_WORKSPACE_MAX_OUTPUT_TOKENS)
             options_kwargs["max_turns"] = None
-            options_kwargs.setdefault("effort", "max")
+            options_kwargs.setdefault("effort", _WORKSPACE_DEFAULT_EFFORT)
             # These models omit thinking text by default, leaving an empty thought in chat.
             options_kwargs.setdefault("thinking", {"type": "adaptive", "display": "summarized"})
         options = sdk.ClaudeAgentOptions(**options_kwargs)
